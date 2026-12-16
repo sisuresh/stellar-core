@@ -40,7 +40,8 @@ IGNORE="Stellar-internal\|Stellar-overlay\|Stellar-contract-spec\|Stellar-contra
 # validation in checkXDRFileIdentity() separately verifies that C++ and Rust
 # have the same XDR features enabled.
 xdr_hash() {
-    awk 'BEGIN{skip=0} /#ifdef/{skip=1; next} /#else/{skip=0; next} /#endif/{skip=0; next} skip==0{print}' "$1" \
+    # #ifdef blocks may nest; a nested #endif must not end the outer block.
+    awk 'BEGIN{depth=0; skip=0} /#ifdef/{depth++; if (!skip) skip=depth; next} /#else/{if (skip==depth) skip=0; next} /#endif/{if (skip==depth) skip=0; depth--; next} skip==0{print}' "$1" \
         | tr -d '[:space:]' \
         | sha256sum -b \
         | cut -d' ' -f1

@@ -252,6 +252,9 @@ checkXDRFileIdentity()
 #ifdef CAP_0091_KEYED_SIGNATURES
     cppFeatures.push_back("cap_0091_keyed_signatures");
 #endif
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    cppFeatures.push_back("cap_0092_ml_dsa_signatures");
+#endif
 
 #ifndef ENABLE_NEXT_PROTOCOL_VERSION_UNSAFE_FOR_PRODUCTION
     // If we're not building for the next protocol, no XDR feature flags
