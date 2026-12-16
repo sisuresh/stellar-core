@@ -25,7 +25,7 @@
 	ignore = dirty
 [submodule "src/protocol-curr/xdr"]
 	path = src/protocol-curr/xdr
-	url = https://github.com/stellar/stellar-xdr
+	url = https://github.com/sisuresh/stellar-xdr-next
 	branch = main
 [submodule "src/rust/soroban/p21"]
 	path = src/rust/soroban/p21
