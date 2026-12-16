@@ -44,6 +44,10 @@ toString(LedgerEntryTypeAndDurability const type)
         return "CONFIG_SETTING";
     case LedgerEntryTypeAndDurability::TTL:
         return "TTL";
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case LedgerEntryTypeAndDurability::ML_DSA_KEY:
+        return "ML_DSA_KEY";
+#endif
     default:
         throw std::runtime_error(
             fmt::format(FMT_STRING("unknown LedgerEntryTypeAndDurability {:d}"),
@@ -263,6 +267,10 @@ bucketEntryToLedgerEntryAndDurabilityType<LiveBucket>(
         return LedgerEntryTypeAndDurability::CONFIG_SETTING;
     case TTL:
         return LedgerEntryTypeAndDurability::TTL;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+        return LedgerEntryTypeAndDurability::ML_DSA_KEY;
+#endif
     default:
         auto label = xdr::xdr_traits<LedgerEntryType>::enum_name(key.type());
         throw std::runtime_error(

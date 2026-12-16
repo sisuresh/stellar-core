@@ -287,6 +287,14 @@ SetOptionsOpFrame::doCheckValid(uint32_t ledgerVersion,
 
     if (mSetOptions.signer)
     {
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        if (mSetOptions.signer->key.type() == SIGNER_KEY_TYPE_ML_DSA_65 &&
+            protocolVersionIsBefore(ledgerVersion, ML_DSA_PROTOCOL_VERSION))
+        {
+            innerResult(res).code(SET_OPTIONS_BAD_SIGNER);
+            return false;
+        }
+#endif
         auto isSelf = mSetOptions.signer->key ==
                       KeyUtils::convertKey<SignerKey>(getSourceID());
         auto isPublicKey =

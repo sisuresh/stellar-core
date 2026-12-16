@@ -64,6 +64,11 @@ LedgerEntryKey(LedgerEntry const& e)
     case TTL:
         k.ttl().keyHash = d.ttl().keyHash;
         break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+        k.mlDsaKey().keyID = d.mlDsaKey().keyID;
+        break;
+#endif
 
     default:
         abort();

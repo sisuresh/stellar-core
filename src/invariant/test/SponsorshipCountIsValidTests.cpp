@@ -77,6 +77,9 @@ TEST_CASE("sponsorship invariant", "[invariant][sponsorshipcountisvalid]")
         case CONFIG_SETTING:
         case CONTRACT_CODE:
         case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case ML_DSA_KEY:
+#endif
         default:
             abort();
         }

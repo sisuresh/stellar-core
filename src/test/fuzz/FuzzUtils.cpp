@@ -118,6 +118,9 @@ getShortKey(LedgerKey const& key)
     case CONTRACT_CODE:
     case CONFIG_SETTING:
     case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         return 0;
     }
     return 0;

@@ -2519,6 +2519,7 @@ dependencies = [
  "ed25519-dalek",
  "itertools 0.10.5",
  "log",
+ "ml-dsa",
  "rand",
  "rsntp",
  "rustc-simple-version",

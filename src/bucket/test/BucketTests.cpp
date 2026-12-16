@@ -158,6 +158,12 @@ TEST_CASE_VERSIONS("merging bucket entries", "[bucket]")
                     liveEntry.data.ttl() =
                         LedgerTestUtils::generateValidTTLEntry(10);
                     break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+                case ML_DSA_KEY:
+                    liveEntry.data.mlDsaKey() =
+                        LedgerTestUtils::generateValidMlDsaKeyEntry(10);
+                    break;
+#endif
                 default:
                     abort();
                 }

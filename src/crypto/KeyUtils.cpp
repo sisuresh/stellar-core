@@ -19,6 +19,9 @@ KeyUtils::getKeyVersionSize(strKey::StrKeyVersionByte keyVersion)
         return crypto_sign_PUBLICKEYBYTES;
     case strKey::STRKEY_PRE_AUTH_TX:
     case strKey::STRKEY_HASH_X:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case strKey::STRKEY_ML_DSA_65:
+#endif
         return 32U;
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return 96U; // 32 bytes for the key and 64 bytes for the payload

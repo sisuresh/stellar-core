@@ -155,6 +155,10 @@ randomlyModifyEntry(LedgerEntry& e)
     case TTL:
         e.data.ttl().liveUntilLedgerSeq = autocheck::generator<uint32_t>{}();
         break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+        break;
+#endif
     }
 }
 
@@ -443,6 +447,14 @@ makeValid(TTLEntry& cce)
 {
 }
 
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+void
+makeValid(MlDsaKeyEntry& mk)
+{
+    mk.keyID = sha256(mk.publicKey);
+}
+#endif
+
 static void
 makeValid(std::vector<LedgerHeaderHistoryEntry>& lhv,
           LedgerHeaderHistoryEntry firstLedger,
@@ -559,6 +571,11 @@ static auto validLedgerEntryGenerator = autocheck::map(
         case TTL:
             makeValid(led.ttl());
             break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case ML_DSA_KEY:
+            makeValid(led.mlDsaKey());
+            break;
+#endif
         }
 
         return std::move(le);
@@ -638,6 +655,15 @@ static auto validTTLEntryGenerator = autocheck::map(
         return std::move(c);
     },
     autocheck::generator<TTLEntry>());
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+static auto validMlDsaKeyEntryGenerator = autocheck::map(
+    [](MlDsaKeyEntry&& mk, size_t s) {
+        makeValid(mk);
+        return std::move(mk);
+    },
+    autocheck::generator<MlDsaKeyEntry>());
+#endif
 
 LedgerEntry
 generateValidLedgerEntry(size_t b)
@@ -1064,6 +1090,14 @@ generateValidTTLEntries(size_t n)
     static auto vecgen = autocheck::list_of(validTTLEntryGenerator);
     return vecgen(n);
 }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+MlDsaKeyEntry
+generateValidMlDsaKeyEntry(size_t b)
+{
+    return validMlDsaKeyEntryGenerator(b);
+}
+#endif
 
 std::vector<LedgerHeaderHistoryEntry>
 generateLedgerHeadersForCheckpoint(

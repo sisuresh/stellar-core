@@ -446,6 +446,9 @@ RevokeSponsorshipOpFrame::doCheckValid(uint32_t ledgerVersion,
         case CONTRACT_CODE:
         case CONFIG_SETTING:
         case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case ML_DSA_KEY:
+#endif
             innerResult(res).code(REVOKE_SPONSORSHIP_MALFORMED);
             return false;
         default:

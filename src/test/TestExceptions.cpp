@@ -717,6 +717,10 @@ throwIf(TransactionResult const& result)
     case RESTORE_FOOTPRINT:
         throwIf(opResult.tr().restoreFootprintResult());
         break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case REGISTER_ML_DSA_KEY:
+        break;
+#endif
     }
 }
 } // namespace txset

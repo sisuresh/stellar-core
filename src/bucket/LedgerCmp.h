@@ -121,6 +121,10 @@ struct LedgerEntryIdCmp
         }
         case TTL:
             return lexCompare(a.ttl().keyHash, b.ttl().keyHash);
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case ML_DSA_KEY:
+            return lexCompare(a.mlDsaKey().keyID, b.mlDsaKey().keyID);
+#endif
         }
         return std::strong_ordering::equal;
     }

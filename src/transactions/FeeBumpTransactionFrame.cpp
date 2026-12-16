@@ -422,6 +422,24 @@ FeeBumpTransactionFrame::commonValidPreSeqNum(
         return std::nullopt;
     }
 #endif
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (mEnvelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2)
+    {
+        auto const& sigs = mEnvelope.feeBumpV2().signatures;
+        if (hasMlDsaSignature(sigs) &&
+            protocolVersionIsBefore(header.current().ledgerVersion,
+                                    ML_DSA_PROTOCOL_VERSION))
+        {
+            txResult.setError(txNOT_SUPPORTED);
+            return std::nullopt;
+        }
+        if (!mlDsaScopesAreValid(sigs, 0))
+        {
+            txResult.setError(txMALFORMED);
+            return std::nullopt;
+        }
+    }
+#endif
     auto inclusionFee = getInclusionFee();
     auto minInclusionFee = getMinInclusionFee(*this, header.current());
     if (inclusionFee < minInclusionFee)
@@ -501,9 +519,15 @@ FeeBumpTransactionFrame::commonValid(
         return res;
     }
 
-    if (!checkAllTransactionSignatures(
+    bool sigsOk;
+    {
+        SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
+                                                mNetworkID);
+        sigsOk = checkAllTransactionSignatures(
             signatureChecker, *feeSource,
-            ledgerView.getLedgerHeader().current().ledgerVersion))
+            ledgerView.getLedgerHeader().current().ledgerVersion);
+    }
+    if (!sigsOk)
     {
         txResult.setError(txBAD_AUTH);
         return res;

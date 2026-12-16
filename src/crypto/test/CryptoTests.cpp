@@ -522,6 +522,28 @@ TEST_CASE("key string roundtrip", "[crypto]")
                         KeyUtils::toStrKey(signer)) == signer);
         }
     }
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    SECTION("SIGNER_KEY_TYPE_ML_DSA_65")
+    {
+        signer.type(SIGNER_KEY_TYPE_ML_DSA_65);
+        signer.mlDsa65() = rand256;
+        REQUIRE(KeyUtils::fromStrKey<SignerKey>(KeyUtils::toStrKey(signer)) ==
+                signer);
+
+        for (uint8_t i = 0; i < 32; ++i)
+        {
+            signer.mlDsa65()[i] = i;
+        }
+        REQUIRE(KeyUtils::toStrKey(signer) ==
+                "RAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7GJ2");
+
+        // Same vector as rs-stellar-xdr's str.rs.
+        signer.mlDsa65() = hexToBin256(
+            "3f0c34bf93ad0d9971d04ccc90f705511c838aad9734a4a2fb0d7a03fc7fe89a");
+        REQUIRE(KeyUtils::toStrKey(signer) ==
+                "RA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJV5WU");
+    }
+#endif
     SECTION("public key")
     {
         REQUIRE(KeyUtils::fromStrKey<PublicKey>(

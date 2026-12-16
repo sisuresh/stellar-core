@@ -33,6 +33,10 @@ KeyFunctions<SignerKey>::getKeyVersionIsSupported(
         return true;
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return true;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case strKey::STRKEY_ML_DSA_65:
+        return true;
+#endif
     default:
         return false;
     }
@@ -52,6 +56,10 @@ KeyFunctions<SignerKey>::getKeyVersionIsVariableLength(
         return false;
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return true;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case strKey::STRKEY_ML_DSA_65:
+        return false;
+#endif
     default:
         throw std::invalid_argument("invalid signer key type");
     }
@@ -70,6 +78,10 @@ KeyFunctions<SignerKey>::toKeyType(strKey::StrKeyVersionByte keyVersion)
         return SignerKeyType::SIGNER_KEY_TYPE_HASH_X;
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return SignerKeyType::SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case strKey::STRKEY_ML_DSA_65:
+        return SignerKeyType::SIGNER_KEY_TYPE_ML_DSA_65;
+#endif
     default:
         throw std::invalid_argument("invalid signer key type");
     }
@@ -88,6 +100,10 @@ KeyFunctions<SignerKey>::toKeyVersion(SignerKeyType keyType)
         return strKey::STRKEY_HASH_X;
     case SignerKeyType::SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD:
         return strKey::STRKEY_SIGNED_PAYLOAD_ED25519;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case SignerKeyType::SIGNER_KEY_TYPE_ML_DSA_65:
+        return strKey::STRKEY_ML_DSA_65;
+#endif
     default:
         throw std::invalid_argument("invalid signer key type");
     }
@@ -130,6 +146,10 @@ KeyFunctions<SignerKey>::getKeyValue(SignerKey const& key)
         return xdr::xdr_to_opaque(key.hashX());
     case SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD:
         return xdr::xdr_to_opaque(key.ed25519SignedPayload());
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case SIGNER_KEY_TYPE_ML_DSA_65:
+        return xdr::xdr_to_opaque(key.mlDsa65());
+#endif
     default:
         throw std::invalid_argument("invalid signer key type");
     }
@@ -153,6 +173,11 @@ KeyFunctions<SignerKey>::setKeyValue(SignerKey& key,
     case SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD:
         xdr::xdr_from_opaque(data, key.ed25519SignedPayload());
         break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case SIGNER_KEY_TYPE_ML_DSA_65:
+        xdr::xdr_from_opaque(data, key.mlDsa65());
+        break;
+#endif
     default:
         throw std::invalid_argument("invalid signer key type");
     }

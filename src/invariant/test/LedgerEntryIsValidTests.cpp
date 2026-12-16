@@ -104,3 +104,42 @@ TEST_CASE("Modify ClaimableBalanceEntry",
         REQUIRE(store(*app, makeUpdateList({leCopy}, {le})));
     }
 }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+TEST_CASE("Modify MlDsaKeyEntry", "[invariant][ledgerentryisvalid][mldsa]")
+{
+    Config cfg = getTestConfig(0, Config::TESTDB_IN_MEMORY);
+    cfg.INVARIANT_CHECKS = {"LedgerEntryIsValid"};
+
+    VirtualClock clock;
+    Application::pointer app = createTestApplication(clock, cfg);
+
+    LedgerEntry le;
+    le.data.type(ML_DSA_KEY);
+    le.data.mlDsaKey() = LedgerTestUtils::generateValidMlDsaKeyEntry(5);
+
+    SECTION("keyID is not the hash of the public key")
+    {
+        le.data.mlDsaKey().keyID[0] ^= 1;
+        REQUIRE(!store(*app, makeUpdateList({le}, nullptr)));
+    }
+    SECTION("sponsored")
+    {
+        prepareLedgerEntryExtensionV1(le).sponsoringID.activate() =
+            getAccount("acc").getPublicKey();
+        REQUIRE(!store(*app, makeUpdateList({le}, nullptr)));
+    }
+    SECTION("modified")
+    {
+        REQUIRE(store(*app, makeUpdateList({le}, nullptr)));
+        auto modified = le;
+        modified.data.mlDsaKey().publicKey[0] ^= 1;
+        REQUIRE(!store(*app, makeUpdateList({modified}, {le})));
+    }
+    SECTION("unmodified")
+    {
+        REQUIRE(store(*app, makeUpdateList({le}, nullptr)));
+        REQUIRE(store(*app, makeUpdateList({le}, {le})));
+    }
+}
+#endif

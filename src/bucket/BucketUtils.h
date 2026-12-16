@@ -190,7 +190,12 @@ enum class LedgerEntryTypeAndDurability : uint32_t
     CONTRACT_CODE = 8,
     CONFIG_SETTING = 9,
     TTL = 10,
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    ML_DSA_KEY = 11,
+    NUM_TYPES = 12,
+#else
     NUM_TYPES = 11,
+#endif
 };
 
 // Metrics for BucketEntry state by LedgerEntryTypeAndDurability

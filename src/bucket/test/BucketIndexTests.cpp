@@ -960,6 +960,11 @@ TEST_CASE("bucket entry counters", "[bucket][bucketindex]")
             case TTL:
                 count(LedgerEntryTypeAndDurability::TTL);
                 break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+            case ML_DSA_KEY:
+                count(LedgerEntryTypeAndDurability::ML_DSA_KEY);
+                break;
+#endif
             }
         }
 

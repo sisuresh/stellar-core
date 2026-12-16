@@ -16,9 +16,28 @@
 
 namespace stellar
 {
+class AbstractLedgerView;
+
 class SignatureChecker
 {
   public:
+    // Marks the checkSignature calls made during its lifetime as authorization
+    // check `checkIndex` (0 for the transaction or fee source, i + 1 for
+    // operation i) against `ledgerView`. ML-DSA signatures are only considered
+    // inside one.
+    class CheckScope
+    {
+        SignatureChecker& mChecker;
+
+      public:
+        CheckScope(SignatureChecker& checker, uint32_t checkIndex,
+                   AbstractLedgerView const& ledgerView, Hash const& networkID);
+        ~CheckScope();
+    };
+    // Never consider ML-DSA signatures. For passes whose results are
+    // discarded.
+    void skipScopedSignatures();
+
     // Construct a checker for validating `signatures` over `contentsHash`.
     explicit SignatureChecker(
         uint32_t protocolVersion, Hash const& contentsHash,
@@ -71,6 +90,14 @@ class SignatureChecker
     // cache lookups performed.
     static std::pair<uint64_t, uint64_t> flushTxSigCacheCounts();
 
+#if defined(CAP_0092_ML_DSA_SIGNATURES) && defined(BUILD_TESTS)
+    uint32_t
+    getMlDsaVerificationsForTesting() const
+    {
+        return mMlDsaVerifications;
+    }
+#endif
+
   private:
     uint32_t mProtocolVersion;
     Hash const& mContentsHash;
@@ -82,6 +109,11 @@ class SignatureChecker
 #endif
     bool mTrackCacheMetrics{true};
 
+    uint32_t mCheckIndex{0};
+    AbstractLedgerView const* mLedgerView{nullptr};
+    Hash const* mNetworkID{nullptr};
+    bool mSkipScopedSignatures{false};
+
     // Whether this checker enforces TX_ED25519_VERIFY_BUDGET.
     bool const mEnforceVerifyBudget;
 
@@ -89,8 +121,8 @@ class SignatureChecker
 
     size_t numSignatures() const;
 #ifdef CAP_0091_KEYED_SIGNATURES
-    // Memoized verification result of each keyed (TX_SIGNATURE_ED25519)
-    // signature, indexed like the signature vector.
+    // Memoized verification result of each keyed (TX_SIGNATURE_ED25519) or
+    // ML-DSA signature, indexed like the signature vector.
     enum class KeyedResult : uint8_t
     {
         UNKNOWN,
@@ -102,6 +134,12 @@ class SignatureChecker
     // Verifies (at most once) keyed signature `i` and returns whether it is
     // valid. Counts once against the verification budget.
     bool verifyKeyed(size_t i);
+#endif
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    // Verifies (at most once) ML-DSA signature `i` against the key entry in
+    // the current check's ledger view. Not counted against the budget.
+    bool verifyMlDsa(size_t i);
+    uint32_t mMlDsaVerifications{0};
 #endif
 
     // Number of ed25519 verifications performed by this checker

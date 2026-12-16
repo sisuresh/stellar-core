@@ -8,8 +8,11 @@
 #include "crypto/SHA.h"
 #include "crypto/SecretKey.h"
 #include "crypto/SignerKey.h"
+#include "ledger/ImmutableLedgerView.h"
+#include "rust/RustBridge.h"
 #include "transactions/SignatureUtils.h"
 #include "transactions/TransactionBridge.h"
+#include "transactions/TransactionUtils.h"
 #include "util/Algorithm.h"
 #include "util/GlobalChecks.h"
 #include "util/ProtocolVersion.h"
@@ -86,6 +89,30 @@ SignatureChecker::SignatureChecker(uint32_t protocolVersion,
     mUsedSignatures.resize(numSignatures());
 }
 
+SignatureChecker::CheckScope::CheckScope(SignatureChecker& checker,
+                                         uint32_t checkIndex,
+                                         AbstractLedgerView const& ledgerView,
+                                         Hash const& networkID)
+    : mChecker(checker)
+{
+    releaseAssert(!mChecker.mLedgerView);
+    mChecker.mCheckIndex = checkIndex;
+    mChecker.mLedgerView = &ledgerView;
+    mChecker.mNetworkID = &networkID;
+}
+
+SignatureChecker::CheckScope::~CheckScope()
+{
+    mChecker.mLedgerView = nullptr;
+    mChecker.mNetworkID = nullptr;
+}
+
+void
+SignatureChecker::skipScopedSignatures()
+{
+    mSkipScopedSignatures = true;
+}
+
 size_t
 SignatureChecker::numSignatures() const
 {
@@ -121,6 +148,31 @@ SignatureChecker::verifyKeyed(size_t i)
     updateTxSigCacheMetrics(res.cacheResult);
     result = res.valid ? KeyedResult::VALID : KeyedResult::INVALID;
     return res.valid;
+}
+#endif
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+bool
+SignatureChecker::verifyMlDsa(size_t i)
+{
+    auto& result = mKeyedResults.at(i);
+    if (result != KeyedResult::UNKNOWN)
+    {
+        return result == KeyedResult::VALID;
+    }
+    releaseAssert(mLedgerView && mNetworkID);
+    auto const& sig = (*mV2Signatures)[i].mlDsa65();
+    bool valid = false;
+    ++mMlDsaVerifications;
+    if (auto entry = mLedgerView->load(mlDsaKeyKey(sig.keyID)))
+    {
+        auto const& publicKey = entry.current().data.mlDsaKey().publicKey;
+        auto msg = scopedTxSignatureHash(*mNetworkID, mContentsHash, sig.scope);
+        valid = rust_bridge::verify_ml_dsa_65_signature(
+            publicKey.data(), sig.signature.data(), msg.data(), msg.size());
+    }
+    result = valid ? KeyedResult::VALID : KeyedResult::INVALID;
+    return valid;
 }
 #endif
 
@@ -172,8 +224,8 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         }
     }
 
-    // Returns the legacy signature at index i, or nullptr if it is a keyed
-    // (TX_SIGNATURE_ED25519) signature.
+    // Returns the legacy signature at index i, or nullptr if it is not a
+    // legacy signature.
     auto legacyAt = [&](size_t i) -> DecoratedSignature const* {
 #ifdef CAP_0091_KEYED_SIGNATURES
         if (mV2Signatures)
@@ -215,6 +267,27 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         return false;
     };
 
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    auto verifyMlDsaSigners = [&] {
+        if (!mV2Signatures || !mLedgerView || mSkipScopedSignatures)
+        {
+            return false;
+        }
+        return verifyAll(signers[SIGNER_KEY_TYPE_ML_DSA_65],
+                         [&](size_t i, Signer const& signerKey) {
+                             auto const& sig = (*mV2Signatures)[i];
+                             if (sig.type() != TX_SIGNATURE_ML_DSA_65)
+                             {
+                                 return false;
+                             }
+                             auto const& mlDsa = sig.mlDsa65();
+                             return isScopeBitSet(mlDsa.scope, mCheckIndex) &&
+                                    mlDsa.keyID == signerKey.key.mlDsa65() &&
+                                    verifyMlDsa(i);
+                         });
+    };
+#endif
+
     auto verified = verifyAll(signers[SIGNER_KEY_TYPE_HASH_X],
                               [&](size_t i, Signer const& signerKey) {
                                   auto const* sig = legacyAt(i);
@@ -236,7 +309,12 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
                           // Keyed signature: matches only a signer with exactly
                           // its key, and is verified lazily, at most once per
                           // checker.
-                          auto const& keyed = (*mV2Signatures)[i].ed25519();
+                          auto const& v2 = (*mV2Signatures)[i];
+                          if (v2.type() != TX_SIGNATURE_ED25519)
+                          {
+                              return false;
+                          }
+                          auto const& keyed = v2.ed25519();
                           return keyed.ed25519 == signerKey.key.ed25519() &&
                                  verifyKeyed(i);
                       }
@@ -256,7 +334,11 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
     }
     if (isOverVerificationBudget())
     {
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        return verifyMlDsaSigners();
+#else
         return false;
+#endif
     }
 
     verified = verifyAll(signers[SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD],
@@ -277,7 +359,11 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         return true;
     }
 
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    return verifyMlDsaSigners();
+#else
     return false;
+#endif
 }
 
 bool

@@ -25,6 +25,9 @@ backtrace = { version = "=0.3.76", features = [ "cpp_demangle" ] }
 # ed25519-dalek for faster signature verification
 ed25519-dalek = "2.1.1"
 
+# ML-DSA-65 verification of transaction signatures (CAP-0092, next only)
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc"], optional = true }
+
 # rsntp: small blocking SNTP client used only to detect (and warn about) local
 # clock drift. default-features disabled so we get the synchronous client
 # without pulling in tokio/chrono/time.
@@ -242,7 +245,7 @@ tcmalloc = []
 # but (b) are still under development, in between protocol releases. This
 # feature is not enabled by default, and is only intended for temporary use when
 # staging work across intra-protocol releases.
-next = []
+next = ["dep:ml-dsa"]
 
 # The testutils feature turns on stuff that should only be available in a core
 # BUILD_TESTS build, such as the code to support transaction re-execution on a

@@ -244,6 +244,23 @@ pub(crate) mod rust_bridge {
             message_ptr: *const u8,
             message_len: usize,
         ) -> bool;
+        // ML-DSA-65 verification with an empty context string. `public_key`
+        // is 1952 bytes and `signature` 3309. Never panics.
+        unsafe fn verify_ml_dsa_65_signature(
+            public_key: *const u8,
+            signature: *const u8,
+            message: *const u8,
+            message_len: usize,
+        ) -> bool;
+        // Test support (panics outside test builds): deterministic ML-DSA-65
+        // keygen and signing from a 32-byte seed.
+        unsafe fn ml_dsa_65_public_key_from_seed(seed: *const u8, out: *mut u8);
+        unsafe fn ml_dsa_65_sign(
+            seed: *const u8,
+            message: *const u8,
+            message_len: usize,
+            out: *mut u8,
+        );
         fn invoke_host_function(
             config_max_protocol: u32,
             enable_diagnostics: bool,
@@ -489,6 +506,7 @@ use crate::common::*;
 use crate::ed25519_verify::*;
 use crate::i128::*;
 use crate::log::*;
+use crate::ml_dsa::*;
 use crate::ntp::*;
 use crate::quorum_checker::*;
 use crate::sha256::*;

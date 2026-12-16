@@ -52,6 +52,9 @@ getMult(LedgerEntry const& le)
     case CONFIG_SETTING:
     case TTL:
     case LIQUIDITY_POOL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         throw std::runtime_error("invalid LedgerEntry type");
     default:
         abort();
@@ -77,6 +80,9 @@ getAccountID(LedgerEntry const& le)
     case TTL:
     case CLAIMABLE_BALANCE:
     case LIQUIDITY_POOL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         throw std::runtime_error("invalid LedgerEntry type");
     default:
         abort();

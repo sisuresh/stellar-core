@@ -138,6 +138,14 @@ LedgerEntryIsValid::checkIsValid(LedgerEntry const& le,
         return checkIsValid(le.data.configSetting(), previous, version);
     case TTL:
         return checkIsValid(le.data.ttl(), previous, version);
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+        if (le.ext.v() != 0)
+        {
+            return "MlDsaKey is sponsored";
+        }
+        return checkIsValid(le.data.mlDsaKey(), previous, version);
+#endif
     default:
         return "LedgerEntry has invalid type";
     }
@@ -612,4 +620,20 @@ LedgerEntryIsValid::checkIsValid(TTLEntry const& te,
 
     return {};
 }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+std::string
+LedgerEntryIsValid::checkIsValid(MlDsaKeyEntry const& mk,
+                                 LedgerEntry const* previous,
+                                 uint32_t version) const
+{
+    // The key is the hash of the public key, so this also rules out
+    // modification.
+    if (mk.keyID != sha256(mk.publicKey))
+    {
+        return "MlDsaKey keyID is not the hash of publicKey";
+    }
+    return {};
+}
+#endif
 }

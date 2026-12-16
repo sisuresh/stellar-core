@@ -100,6 +100,9 @@ updateChangedSubEntriesCount(
     case CONTRACT_CODE:
     case CONFIG_SETTING:
     case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         // Claimable balances, liquidity pools, contract data, configuration
         // settings, and TTL entries are not subentries
         break;

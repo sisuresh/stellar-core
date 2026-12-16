@@ -56,6 +56,10 @@ class LedgerEntryIsValid : public Invariant
                              LedgerEntry const* previous, uint32 version) const;
     std::string checkIsValid(TTLEntry const& te, LedgerEntry const* previous,
                              uint32 version) const;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    std::string checkIsValid(MlDsaKeyEntry const& mk,
+                             LedgerEntry const* previous, uint32 version) const;
+#endif
 
     bool validatePredicate(ClaimPredicate const& pred, uint32_t depth) const;
 

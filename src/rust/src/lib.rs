@@ -32,6 +32,7 @@ mod b64;
 mod ed25519_verify;
 mod i128;
 mod log;
+mod ml_dsa;
 mod ntp;
 mod quorum_checker;
 mod sha256;

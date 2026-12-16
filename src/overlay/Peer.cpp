@@ -88,6 +88,7 @@ populateSignatureCache(AppConnector& app, TransactionFrameBaseConstPtr tx)
         // signature checking on cache hits during critical path signature
         // checking.
         signatureChecker.disableCacheMetricsTracking();
+        signatureChecker.skipScopedSignatures();
 
         // NOTE: Use getFeeSourceID so that this works for both TransactionFrame
         // and FeeBumpTransactionFrame

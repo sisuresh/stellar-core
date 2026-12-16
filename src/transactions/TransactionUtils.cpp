@@ -207,6 +207,72 @@ accountKey(AccountID const& accountID)
     return key;
 }
 
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+LedgerKey
+mlDsaKeyKey(Hash const& keyID)
+{
+    LedgerKey key(ML_DSA_KEY);
+    key.mlDsaKey().keyID = keyID;
+    return key;
+}
+
+Hash
+scopedTxSignatureHash(Hash const& networkID, Hash const& txHash,
+                      SignatureScope const& scope)
+{
+    HashIDPreimage preimage(ENVELOPE_TYPE_SCOPED_TX_SIGNATURE);
+    preimage.scopedTxSignature().networkID = networkID;
+    preimage.scopedTxSignature().txHash = txHash;
+    preimage.scopedTxSignature().scope = scope;
+    return xdrSha256(preimage);
+}
+
+bool
+isScopeBitSet(SignatureScope const& scope, uint32_t bit)
+{
+    return bit < scope.size() * 8 && ((scope[bit / 8] >> (bit % 8)) & 1) != 0;
+}
+
+bool
+hasMlDsaSignature(xdr::xvector<TransactionSignature, 20> const& sigs)
+{
+    return std::any_of(sigs.begin(), sigs.end(), [](auto const& sig) {
+        return sig.type() == TX_SIGNATURE_ML_DSA_65;
+    });
+}
+
+bool
+mlDsaScopesAreValid(xdr::xvector<TransactionSignature, 20> const& sigs,
+                    uint32_t maxCheck)
+{
+    for (auto const& sig : sigs)
+    {
+        if (sig.type() != TX_SIGNATURE_ML_DSA_65)
+        {
+            continue;
+        }
+        auto const& scope = sig.mlDsa65().scope;
+        bool any = false;
+        for (uint32_t bit = 0; bit < scope.size() * 8; ++bit)
+        {
+            if (isScopeBitSet(scope, bit))
+            {
+                if (bit > maxCheck)
+                {
+                    return false;
+                }
+                any = true;
+            }
+        }
+        if (!any)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
 LedgerKey
 trustlineKey(AccountID const& accountID, Asset const& asset)
 {
@@ -2174,6 +2240,10 @@ getAssetBalance(LedgerEntry const& le, Asset const& asset,
         break;
     case TTL:
         break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+        break;
+#endif
     }
     return {false, false, std::nullopt};
 }

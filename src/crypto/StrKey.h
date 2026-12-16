@@ -26,6 +26,9 @@ enum StrKeyVersionByte : uint8_t
     STRKEY_MUXED_ACCOUNT_ED25519 = 12,  // 'M'
     STRKEY_CONTRACT = 2,                // 'C'
     STRKEY_MUXED_CONTRACT = 22,         // 'W'
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    STRKEY_ML_DSA_65 = 17, // 'R'
+#endif
 };
 
 // Encode a version byte and ByteSlice into StrKey

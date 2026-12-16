@@ -130,6 +130,12 @@ generateLedgerEntryWithSameKey(LedgerEntry const& leBase)
             le.data.ttl() = LedgerTestUtils::generateValidTTLEntry();
             le.data.ttl().keyHash = leBase.data.ttl().keyHash;
             break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case ML_DSA_KEY:
+            le.data.mlDsaKey() = LedgerTestUtils::generateValidMlDsaKeyEntry();
+            le.data.mlDsaKey().keyID = leBase.data.mlDsaKey().keyID;
+            break;
+#endif
         }
     } while (le == leBase);
     return le;

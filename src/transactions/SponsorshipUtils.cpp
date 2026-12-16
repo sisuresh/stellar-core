@@ -210,6 +210,9 @@ computeMultiplier(LedgerEntry const& le)
     case CONTRACT_CODE:
     case TTL:
     case LIQUIDITY_POOL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         throw std::runtime_error(
             "Invalid LedgerEntry type in SponsorshipUtils");
     default:
@@ -234,6 +237,9 @@ isSubentry(LedgerEntry const& le)
     case CONTRACT_CODE:
     case TTL:
     case LIQUIDITY_POOL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         throw std::runtime_error(
             "Invalid LedgerEntry type in SponsorshipUtils");
     default:

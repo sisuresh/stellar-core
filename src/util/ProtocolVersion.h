@@ -101,6 +101,10 @@ constexpr ProtocolVersion MS_CLOSE_TIME_PROTOCOL_VERSION =
 constexpr ProtocolVersion TX_SIGNATURE_V2_PROTOCOL_VERSION =
     ProtocolVersion::V_31;
 
+// Starting from this protocol, ML-DSA-65 account signers, ML-DSA transaction
+// signatures and REGISTER_ML_DSA_KEY are supported.
+constexpr ProtocolVersion ML_DSA_PROTOCOL_VERSION = ProtocolVersion::V_31;
+
 // Starting from this protocol, a parallel Soroban phase without execution
 // stages must not specify a base fee. Without this rule a tx set with no
 // transactions can take many forms and hash to many different values. The

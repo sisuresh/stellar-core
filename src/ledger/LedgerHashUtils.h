@@ -199,6 +199,12 @@ template <> class hash<stellar::LedgerKey>
             stellar::hashMix(res,
                              std::hash<stellar::uint256>()(lk.ttl().keyHash));
             break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case stellar::ML_DSA_KEY:
+            stellar::hashMix(
+                res, std::hash<stellar::uint256>()(lk.mlDsaKey().keyID));
+            break;
+#endif
         default:
             abort();
         }

@@ -62,7 +62,11 @@ generateRandomSubEntry(LedgerEntry const& acc)
              le.data.type() == LIQUIDITY_POOL ||
              le.data.type() == CONFIG_SETTING ||
              le.data.type() == CONTRACT_DATA ||
-             le.data.type() == CONTRACT_CODE || le.data.type() == TTL);
+             le.data.type() == CONTRACT_CODE || le.data.type() == TTL
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+             || le.data.type() == ML_DSA_KEY
+#endif
+    );
     le.lastModifiedLedgerSeq = acc.lastModifiedLedgerSeq;
 
     switch (le.data.type())
@@ -97,6 +101,9 @@ generateRandomSubEntry(LedgerEntry const& acc)
     case CONTRACT_DATA:
     case CONTRACT_CODE:
     case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
     default:
         abort();
     }
@@ -121,6 +128,9 @@ generateRandomModifiedSubEntry(LedgerEntry const& acc, LedgerEntry const& se)
     case CONTRACT_DATA:
     case CONTRACT_CODE:
     case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    case ML_DSA_KEY:
+#endif
         break;
     case OFFER:
         res.data.offer().offerID = se.data.offer().offerID;

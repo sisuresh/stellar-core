@@ -527,6 +527,9 @@ TransactionFrame::checkOperationSignatures(
     {
         auto const& op = mOperations[i];
         auto opResult = txResult ? &txResult->getOpResultAt(i) : nullptr;
+        SignatureChecker::CheckScope checkScope(signatureChecker,
+                                                static_cast<uint32_t>(i + 1),
+                                                ledgerView, mNetworkID);
         if (!op->checkSignature(signatureChecker, ledgerView, header, opResult,
                                 /*forApply=*/false))
         {
@@ -905,6 +908,9 @@ TransactionFrame::checkSorobanResources(
         case LIQUIDITY_POOL:
         case CONFIG_SETTING:
         case TTL:
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case ML_DSA_KEY:
+#endif
             diagnosticEvents.pushError(
                 SCE_STORAGE, SCEC_UNEXPECTED_TYPE,
                 "transaction footprint contains unsupported ledger key type",
@@ -1298,6 +1304,23 @@ TransactionFrame::commonValidPreSeqNum(
         return std::nullopt;
     }
 #endif
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (mEnvelope.type() == ENVELOPE_TYPE_TX_V2)
+    {
+        auto const& sigs = mEnvelope.v2().signatures;
+        if (hasMlDsaSignature(sigs) &&
+            protocolVersionIsBefore(ledgerVersion, ML_DSA_PROTOCOL_VERSION))
+        {
+            txResult.setInnermostError(txNOT_SUPPORTED);
+            return std::nullopt;
+        }
+        if (!mlDsaScopesAreValid(sigs, getNumOperations()))
+        {
+            txResult.setInnermostError(txMALFORMED);
+            return std::nullopt;
+        }
+    }
+#endif
 
     if ((protocolVersionIsBefore(ledgerVersion, ProtocolVersion::V_13) &&
          (mEnvelope.type() == ENVELOPE_TYPE_TX ||
@@ -1335,6 +1358,13 @@ TransactionFrame::commonValidPreSeqNum(
                 txResult.setInnermostError(txMALFORMED);
                 return std::nullopt;
             }
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+            if (signer.type() == SIGNER_KEY_TYPE_ML_DSA_65)
+            {
+                txResult.setInnermostError(txMALFORMED);
+                return std::nullopt;
+            }
+#endif
         }
     }
 
@@ -1737,8 +1767,14 @@ TransactionFrame::commonValid(
         return res;
     }
 
-    if (!checkAllTransactionSignatures(signatureChecker, *sourceAccount,
-                                       header.current().ledgerVersion))
+    bool sigsOk;
+    {
+        SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
+                                                mNetworkID);
+        sigsOk = checkAllTransactionSignatures(signatureChecker, *sourceAccount,
+                                               header.current().ledgerVersion);
+    }
+    if (!sigsOk)
     {
         txResult.setInnermostError(txBAD_AUTH);
         return res;
@@ -1925,6 +1961,9 @@ TransactionFrame::checkValidWithOptionallyChargedFee(
     {
         auto const& op = mOperations[i];
         auto& opResult = txResult.getOpResultAt(i);
+        SignatureChecker::CheckScope checkScope(signatureChecker,
+                                                static_cast<uint32_t>(i + 1),
+                                                ledgerView, mNetworkID);
 
         if (!op->checkValid(app, signatureChecker, ledgerView,
                             /*forApply=*/false, opResult, diagnosticEvents) ||
