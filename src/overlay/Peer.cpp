@@ -78,11 +78,10 @@ populateSignatureCache(AppConnector& app, TransactionFrameBaseConstPtr tx)
     auto const checkTxSignatures = [&overlayView](
                                        TransactionFrameBaseConstPtr tx) {
         auto const& hash = tx->getContentsHash();
-        auto const& signatures = txbridge::getSignatures(tx->getEnvelope());
 
         SignatureChecker signatureChecker(
             overlayView.getLedgerHeader().current().ledgerVersion, hash,
-            signatures, true);
+            tx->getEnvelope(), true);
 
         // Do not report signature cache metrics during background validation.
         // This allows us to more accurately measure the impact of background

@@ -249,6 +249,9 @@ checkXDRFileIdentity()
 
     // Verify that C++ and Rust have the same XDR feature flags enabled.
     std::vector<std::string> cppFeatures;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    cppFeatures.push_back("cap_0091_keyed_signatures");
+#endif
 
 #ifndef ENABLE_NEXT_PROTOCOL_VERSION_UNSAFE_FOR_PRODUCTION
     // If we're not building for the next protocol, no XDR feature flags

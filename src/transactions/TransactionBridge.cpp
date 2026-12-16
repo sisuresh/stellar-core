@@ -62,6 +62,68 @@ getSignatures(TransactionEnvelope const& env)
     }
 }
 
+FeeBumpTransaction const&
+getFeeBumpTx(TransactionEnvelope const& env)
+{
+    switch (env.type())
+    {
+    case ENVELOPE_TYPE_TX_FEE_BUMP:
+        return env.feeBump().tx;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+        return env.feeBumpV2().tx;
+#endif
+    default:
+        abort();
+    }
+}
+
+FeeBumpTransaction&
+getFeeBumpTx(TransactionEnvelope& env)
+{
+    switch (env.type())
+    {
+    case ENVELOPE_TYPE_TX_FEE_BUMP:
+        return env.feeBump().tx;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+        return env.feeBumpV2().tx;
+#endif
+    default:
+        abort();
+    }
+}
+
+#ifdef CAP_0091_KEYED_SIGNATURES
+xdr::xvector<TransactionSignature, 20> const&
+getSignaturesV2(TransactionEnvelope const& env)
+{
+    switch (env.type())
+    {
+    case ENVELOPE_TYPE_TX_V2:
+        return env.v2().signatures;
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+        return env.feeBumpV2().signatures;
+    default:
+        abort();
+    }
+}
+
+xdr::xvector<TransactionSignature, 20>&
+getSignaturesV2(TransactionEnvelope& env)
+{
+    switch (env.type())
+    {
+    case ENVELOPE_TYPE_TX_V2:
+        return env.v2().signatures;
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+        return env.feeBumpV2().signatures;
+    default:
+        abort();
+    }
+}
+#endif // CAP_0091_KEYED_SIGNATURES
+
 xdr::xvector<DecoratedSignature, 20>&
 getSignatures(TransactionEnvelope& env)
 {
@@ -94,8 +156,23 @@ getSignaturesInner(TransactionEnvelope& env)
     }
 }
 
-xdr::xvector<Operation, MAX_OPS_PER_TX>&
-getOperations(TransactionEnvelope& env)
+template <typename FeeBumpT>
+static auto&
+getInnerOperations(FeeBumpT& fb)
+{
+#ifdef CAP_0091_KEYED_SIGNATURES
+    if (fb.innerTx.type() == ENVELOPE_TYPE_TX_V2)
+    {
+        return fb.innerTx.v2().tx.operations;
+    }
+#endif
+    releaseAssert(fb.innerTx.type() == ENVELOPE_TYPE_TX);
+    return fb.innerTx.v1().tx.operations;
+}
+
+template <typename EnvT>
+static auto&
+getOperationsImpl(EnvT& env)
 {
     switch (env.type())
     {
@@ -103,12 +180,42 @@ getOperations(TransactionEnvelope& env)
         return env.v0().tx.operations;
     case ENVELOPE_TYPE_TX:
         return env.v1().tx.operations;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_V2:
+        return env.v2().tx.operations;
+#endif
     case ENVELOPE_TYPE_TX_FEE_BUMP:
-        releaseAssert(env.feeBump().tx.innerTx.type() == ENVELOPE_TYPE_TX);
-        return env.feeBump().tx.innerTx.v1().tx.operations;
+        return getInnerOperations(env.feeBump().tx);
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+        return getInnerOperations(env.feeBumpV2().tx);
+#endif
     default:
         abort();
     }
+}
+
+xdr::xvector<Operation, MAX_OPS_PER_TX>&
+getOperations(TransactionEnvelope& env)
+{
+    return getOperationsImpl(env);
+}
+
+xdr::xvector<Operation, MAX_OPS_PER_TX> const&
+getOperations(TransactionEnvelope const& env)
+{
+    return getOperationsImpl(env);
+}
+
+bool
+isFeeBump(TransactionEnvelope const& env)
+{
+#ifdef CAP_0091_KEYED_SIGNATURES
+    return env.type() == ENVELOPE_TYPE_TX_FEE_BUMP ||
+           env.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2;
+#else
+    return env.type() == ENVELOPE_TYPE_TX_FEE_BUMP;
+#endif
 }
 
 #ifdef BUILD_TESTS

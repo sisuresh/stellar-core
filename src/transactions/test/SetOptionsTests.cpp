@@ -16,11 +16,13 @@
 #include "test/TxTests.h"
 #include "test/test.h"
 #include "transactions/SignatureUtils.h"
+#include "transactions/TransactionBridge.h"
 #include "transactions/TransactionFrame.h"
 #include "transactions/TransactionUtils.h"
 #include "transactions/test/SponsorshipTestUtils.h"
 #include "util/Logging.h"
 #include "util/Math.h"
+#include "util/ProtocolVersion.h"
 #include "util/Timer.h"
 #include "util/XDROperators.h"
 
@@ -560,9 +562,26 @@ TEST_CASE_VERSIONS("set options", "[tx][setoptions]")
                                   ex_SET_OPTIONS_BAD_SIGNER);
             });
 
-            for_versions_from(19, *app, [&]() {
+            auto const lastAllowing =
+                static_cast<uint32_t>(TX_SIGNATURE_V2_PROTOCOL_VERSION) - 1;
+            for_versions(19, lastAllowing, *app, [&]() {
                 root->setOptions(setSigner(sk));
                 REQUIRE(root->getNumSubEntries() == 1);
+
+                sk.weight = 0;
+                root->setOptions(setSigner(sk));
+                REQUIRE(root->getNumSubEntries() == 0);
+
+                REQUIRE_THROWS_AS(root->setOptions(setSigner(skEmptyPayload)),
+                                  ex_SET_OPTIONS_BAD_SIGNER);
+            });
+
+            // Adding signed payload signers is not allowed anymore, removing
+            // them still is.
+            for_versions_from(lastAllowing + 1, *app, [&]() {
+                REQUIRE_THROWS_AS(root->setOptions(setSigner(sk)),
+                                  ex_SET_OPTIONS_BAD_SIGNER);
+                REQUIRE(root->getNumSubEntries() == 0);
 
                 sk.weight = 0;
                 root->setOptions(setSigner(sk));
@@ -628,3 +647,81 @@ TEST_CASE_VERSIONS("set options", "[tx][setoptions]")
     // set thresholds
     // set signer
 }
+
+#ifdef CAP_0091_KEYED_SIGNATURES
+TEST_CASE_VERSIONS("existing signed payload signers keep working",
+                   "[tx][setoptions]")
+{
+    Config const& cfg = getTestConfig(0, Config::TESTDB_IN_MEMORY);
+    VirtualClock clock;
+    auto app = createTestApplication(clock, cfg);
+    auto root = app->getRoot();
+    int64_t const amount = app->getLedgerManager().getLastMinBalance(5);
+
+    SignerKey payloadKey;
+    payloadKey.type(SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD);
+    payloadKey.ed25519SignedPayload().ed25519 = root->getPublicKey().ed25519();
+    payloadKey.ed25519SignedPayload().payload = {'t', 'e', 's', 't'};
+
+    auto payloadSig = [&]() {
+        DecoratedSignature sig;
+        sig.signature = root->getSecretKey().sign(
+            payloadKey.ed25519SignedPayload().payload);
+        sig.hint = SignatureUtils::getSignedPayloadHint(
+            payloadKey.ed25519SignedPayload());
+        return sig;
+    };
+
+    for_versions_from(19, *app, [&] {
+        auto a1 = root->create("a1", amount);
+
+        // Inject the signed payload signer directly into the ledger so that
+        // this works after adding such signers has been disabled.
+        {
+            LedgerTxn ltx(app->getLedgerTxnRoot());
+            auto acc = stellar::loadAccount(ltx, a1.getPublicKey());
+            auto& ae = acc.current().data.account();
+            ae.signers.push_back(Signer{payloadKey, 1});
+            ae.numSubEntries++;
+            ae.thresholds[THRESHOLD_MASTER_WEIGHT] = 0;
+            ltx.commit();
+        }
+
+        SECTION("it still authorizes transactions")
+        {
+            auto tx = a1.tx({payment(*root, 100)});
+            txbridge::getSignatures(tx).clear();
+            tx->addSignature(payloadSig());
+            REQUIRE(applyCheck(tx, *app));
+        }
+
+        SECTION("it can still be removed")
+        {
+            auto removal = Signer{payloadKey, 0};
+            auto tx = a1.tx({a1.op(setOptions(setSigner(removal)))});
+            txbridge::getSignatures(tx).clear();
+            tx->addSignature(payloadSig());
+            REQUIRE(applyCheck(tx, *app));
+            REQUIRE(a1.getNumSubEntries() == 0);
+        }
+
+        SECTION("signed payload extraSigners are unchanged")
+        {
+            auto a2 = root->create("a2", amount);
+            PreconditionsV2 cond;
+            cond.extraSigners.emplace_back(payloadKey);
+            auto tx = transactionWithV2Precondition(*app, a2, 1, 100, cond);
+            SECTION("missing signature")
+            {
+                REQUIRE(!applyCheck(tx, *app));
+                REQUIRE(tx->getResultCode() == txBAD_AUTH);
+            }
+            SECTION("signed")
+            {
+                tx->addSignature(payloadSig());
+                REQUIRE(applyCheck(tx, *app));
+            }
+        }
+    });
+}
+#endif // CAP_0091_KEYED_SIGNATURES

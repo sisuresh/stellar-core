@@ -18,6 +18,7 @@
 #include "transactions/SignatureChecker.h"
 #include "transactions/SignatureUtils.h"
 #include "transactions/SponsorshipUtils.h"
+#include "transactions/TransactionBridge.h"
 #include "transactions/TransactionMeta.h"
 #include "transactions/TransactionUtils.h"
 #include "util/GlobalChecks.h"
@@ -35,8 +36,19 @@ namespace stellar
 TransactionEnvelope
 FeeBumpTransactionFrame::convertInnerTxToV1(TransactionEnvelope const& envelope)
 {
+    auto const& innerTx = txbridge::getFeeBumpTx(envelope).innerTx;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    if (innerTx.type() == ENVELOPE_TYPE_TX_V2)
+    {
+        // Despite the name, a V2 inner transaction stays V2 (its signatures
+        // cannot be represented in a V1 envelope).
+        TransactionEnvelope e(ENVELOPE_TYPE_TX_V2);
+        e.v2() = innerTx.v2();
+        return e;
+    }
+#endif
     TransactionEnvelope e(ENVELOPE_TYPE_TX);
-    e.v1() = envelope.feeBump().tx.innerTx.v1();
+    e.v1() = innerTx.v1();
     return e;
 }
 
@@ -308,8 +320,7 @@ FeeBumpTransactionFrame::checkValidImpl(
         *mInnerTx, feeCharged, 0);
 
     SignatureChecker signatureChecker{ledgerVersion, getContentsHash(),
-                                      mEnvelope.feeBump().signatures,
-                                      isOverlayValidation};
+                                      mEnvelope, isOverlayValidation};
     if (commonValid(signatureChecker, ledgerView, false, *txResult) !=
         ValidationType::kFullyValid)
     {
@@ -398,6 +409,19 @@ FeeBumpTransactionFrame::commonValidPreSeqNum(
         txResult.setError(txNOT_SUPPORTED);
         return std::nullopt;
     }
+#ifdef CAP_0091_KEYED_SIGNATURES
+    // V2 envelopes, either as the fee bump itself or as its inner transaction,
+    // are only supported once V2 signatures are enabled.
+    if ((mEnvelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2 ||
+         txbridge::getFeeBumpTx(mEnvelope).innerTx.type() ==
+             ENVELOPE_TYPE_TX_V2) &&
+        protocolVersionIsBefore(header.current().ledgerVersion,
+                                TX_SIGNATURE_V2_PROTOCOL_VERSION))
+    {
+        txResult.setError(txNOT_SUPPORTED);
+        return std::nullopt;
+    }
+#endif
     auto inclusionFee = getInclusionFee();
     auto minInclusionFee = getMinInclusionFee(*this, header.current());
     if (inclusionFee < minInclusionFee)
@@ -548,7 +572,7 @@ FeeBumpTransactionFrame::validateHostFn() const
 int64_t
 FeeBumpTransactionFrame::getFullFee() const
 {
-    return mEnvelope.feeBump().tx.fee;
+    return txbridge::getFeeBumpTx(mEnvelope).fee;
 }
 
 int64
@@ -615,8 +639,9 @@ FeeBumpTransactionFrame::getContentsHash() const
 {
     if (isZero(mContentsHash))
     {
-        mContentsHash = sha256(xdr::xdr_to_opaque(
-            mNetworkID, ENVELOPE_TYPE_TX_FEE_BUMP, mEnvelope.feeBump().tx));
+        mContentsHash =
+            sha256(xdr::xdr_to_opaque(mNetworkID, ENVELOPE_TYPE_TX_FEE_BUMP,
+                                      txbridge::getFeeBumpTx(mEnvelope)));
     }
     return mContentsHash;
 }
@@ -673,7 +698,7 @@ FeeBumpTransactionFrame::getSeqNum() const
 AccountID
 FeeBumpTransactionFrame::getFeeSourceID() const
 {
-    return toAccountID(mEnvelope.feeBump().tx.feeSource);
+    return toAccountID(txbridge::getFeeBumpTx(mEnvelope).feeSource);
 }
 
 AccountID

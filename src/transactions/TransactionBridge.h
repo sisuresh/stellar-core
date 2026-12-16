@@ -25,10 +25,26 @@ TransactionEnvelope convertForV13(TransactionEnvelope const& input);
 xdr::xvector<DecoratedSignature, 20> const&
 getSignatures(TransactionEnvelope const& env);
 xdr::xvector<DecoratedSignature, 20>& getSignatures(TransactionEnvelope& env);
+// The FeeBumpTransaction of a (V1 or V2) fee bump envelope.
+FeeBumpTransaction const& getFeeBumpTx(TransactionEnvelope const& env);
+FeeBumpTransaction& getFeeBumpTx(TransactionEnvelope& env);
+
+#ifdef CAP_0091_KEYED_SIGNATURES
+// Signatures of ENVELOPE_TYPE_TX_V2 / ENVELOPE_TYPE_TX_FEE_BUMP_V2 envelopes.
+xdr::xvector<TransactionSignature, 20> const&
+getSignaturesV2(TransactionEnvelope const& env);
+xdr::xvector<TransactionSignature, 20>&
+getSignaturesV2(TransactionEnvelope& env);
+#endif
 xdr::xvector<DecoratedSignature, 20>&
 getSignaturesInner(TransactionEnvelope& env);
 xdr::xvector<Operation, MAX_OPS_PER_TX>&
 getOperations(TransactionEnvelope& env);
+// For fee bumps, these are the operations of the inner transaction.
+xdr::xvector<Operation, MAX_OPS_PER_TX> const&
+getOperations(TransactionEnvelope const& env);
+// True for ENVELOPE_TYPE_TX_FEE_BUMP and ENVELOPE_TYPE_TX_FEE_BUMP_V2.
+bool isFeeBump(TransactionEnvelope const& env);
 
 #ifdef BUILD_TESTS
 xdr::xvector<DecoratedSignature, 20>& getSignatures(TransactionTestFramePtr tx);

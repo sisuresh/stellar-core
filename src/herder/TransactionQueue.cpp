@@ -273,7 +273,7 @@ isDuplicateTx(TransactionFrameBasePtr oldTx, TransactionFrameBasePtr newTx)
     {
         return oldTx->getFullHash() == newTx->getFullHash();
     }
-    else if (oldEnv.type() == ENVELOPE_TYPE_TX_FEE_BUMP)
+    else if (txbridge::isFeeBump(oldEnv))
     {
         std::shared_ptr<FeeBumpTransactionFrame const> feeBumpPtr{};
 #ifdef BUILD_TESTS
@@ -381,7 +381,7 @@ TransactionQueue::canAdd(
                 }
             }
 
-            if (tx->getEnvelope().type() != ENVELOPE_TYPE_TX_FEE_BUMP)
+            if (!txbridge::isFeeBump(tx->getEnvelope()))
             {
                 // If there's already a transaction in the queue, we reject
                 // any new transaction
@@ -1371,14 +1371,13 @@ TransactionQueue::isFiltered(TransactionFrameBasePtr tx) const
         return containsFilteredOperation(tx->getEnvelope().v0().tx.operations,
                                          mFilteredTypes);
     case ENVELOPE_TYPE_TX:
-        return containsFilteredOperation(tx->getEnvelope().v1().tx.operations,
-                                         mFilteredTypes);
     case ENVELOPE_TYPE_TX_FEE_BUMP:
-    {
-        auto const& envelope = tx->getEnvelope().feeBump().tx.innerTx.v1();
-        return containsFilteredOperation(envelope.tx.operations,
-                                         mFilteredTypes);
-    }
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_V2:
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+#endif
+        return containsFilteredOperation(
+            txbridge::getOperations(tx->getEnvelope()), mFilteredTypes);
     default:
         throw std::runtime_error(fmt::format(
             "TransactionQueue::isFiltered: unexpected envelope type {}",

@@ -94,6 +94,13 @@ constexpr ProtocolVersion LOWER_MAX_MESSAGE_SIZE_PROTOCOL_VERSION =
 constexpr ProtocolVersion MS_CLOSE_TIME_PROTOCOL_VERSION =
     ProtocolVersion::V_30;
 
+// Starting from this protocol, transactions may use the V2 envelope formats
+// (ENVELOPE_TYPE_TX_V2 / ENVELOPE_TYPE_TX_FEE_BUMP_V2) carrying
+// TransactionSignatures, including Ed25519 signatures that name the full
+// signer key, and SetOptions can no longer add signed-payload signers.
+constexpr ProtocolVersion TX_SIGNATURE_V2_PROTOCOL_VERSION =
+    ProtocolVersion::V_31;
+
 // Starting from this protocol, a parallel Soroban phase without execution
 // stages must not specify a base fee. Without this rule a tx set with no
 // transactions can take many forms and hash to many different values. The

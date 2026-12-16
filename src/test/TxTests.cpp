@@ -171,13 +171,37 @@ expectedResult(int64_t fee, size_t opsCount, TransactionResultCode code,
     return result;
 }
 
+void
+addSignerBypassingSetOptions(Application& app, AccountID const& accountID,
+                             Signer const& signer)
+{
+    REQUIRE(app.getConfig().MODE_USES_IN_MEMORY_LEDGER);
+    LedgerTxn ltx(app.getLedgerTxnRoot());
+    auto acc = stellar::loadAccount(ltx, accountID);
+    REQUIRE(acc);
+    auto& ae = acc.current().data.account();
+    auto findRes =
+        findSignerByKey(ae.signers.begin(), ae.signers.end(), signer.key);
+    REQUIRE(!findRes.second);
+    REQUIRE(ae.signers.size() < ae.signers.max_size());
+    auto it = ae.signers.insert(findRes.first, signer);
+    if (hasAccountEntryExtV2(ae))
+    {
+        auto& ids = getAccountEntryExtensionV2(ae).signerSponsoringIDs;
+        ids.insert(ids.begin() + (it - ae.signers.begin()),
+                   SponsorshipDescriptor{});
+    }
+    ++ae.numSubEntries;
+    ltx.commit();
+}
+
 bool
 applyCheck(TransactionTestFramePtr const& tx, Application& app,
            bool checkSeqNum)
 {
     // Fee bump transactions are not supported by this helper.
     // Use `closeLedger` directly instead.
-    REQUIRE(tx->getEnvelope().type() != ENVELOPE_TYPE_TX_FEE_BUMP);
+    REQUIRE(!txbridge::isFeeBump(tx->getEnvelope()));
     auto ledgerVersion =
         app.getLedgerManager().getLastClosedLedgerHeader().header.ledgerVersion;
     auto lclView = app.getLedgerManager().getLCLView();

@@ -17,8 +17,14 @@ TransactionFrameBase::makeTransactionFromWire(Hash const& networkID,
     {
     case ENVELOPE_TYPE_TX_V0:
     case ENVELOPE_TYPE_TX:
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_V2:
+#endif
         return std::make_shared<TransactionFrame>(networkID, env);
     case ENVELOPE_TYPE_TX_FEE_BUMP:
+#ifdef CAP_0091_KEYED_SIGNATURES
+    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+#endif
         return std::make_shared<FeeBumpTransactionFrame>(networkID, env);
     default:
         abort();

@@ -308,7 +308,12 @@ SetOptionsOpFrame::doCheckValid(uint32_t ledgerVersion,
         if (mSetOptions.signer->key.type() ==
                 SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD &&
             (protocolVersionIsBefore(ledgerVersion, ProtocolVersion::V_19) ||
-             mSetOptions.signer->key.ed25519SignedPayload().payload.empty()))
+             mSetOptions.signer->key.ed25519SignedPayload().payload.empty() ||
+             // Adding signed-payload signers is no longer allowed (removing
+             // them, with weight 0, still is).
+             (mSetOptions.signer->weight != 0 &&
+              protocolVersionStartsFrom(ledgerVersion,
+                                        TX_SIGNATURE_V2_PROTOCOL_VERSION))))
         {
             innerResult(res).code(SET_OPTIONS_BAD_SIGNER);
             return false;

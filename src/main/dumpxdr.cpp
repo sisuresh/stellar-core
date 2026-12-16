@@ -404,8 +404,15 @@ signtxns(std::vector<TransactionEnvelope>& txEnvs, std::string netId,
 
     for (auto& txEnv : txEnvs)
     {
-        auto& signatures = txbridge::getSignatures(txEnv);
-        if (signatures.size() == signatures.max_size())
+#ifdef CAP_0091_KEYED_SIGNATURES
+        bool const isV2 = txEnv.type() == ENVELOPE_TYPE_TX_V2 ||
+                          txEnv.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2;
+        size_t numSignatures = isV2 ? txbridge::getSignaturesV2(txEnv).size()
+                                    : txbridge::getSignatures(txEnv).size();
+#else
+        size_t numSignatures = txbridge::getSignatures(txEnv).size();
+#endif
+        if (numSignatures == 20)
             throw std::runtime_error("Envelope already contains "
                                      "maximum number of signatures");
 
@@ -425,9 +432,16 @@ signtxns(std::vector<TransactionEnvelope>& txEnvs, std::string netId,
             payload.taggedTransaction.type(ENVELOPE_TYPE_TX);
             payload.taggedTransaction.tx() = txEnv.v1().tx;
             break;
+#ifdef CAP_0091_KEYED_SIGNATURES
+        case ENVELOPE_TYPE_TX_V2:
+            payload.taggedTransaction.type(ENVELOPE_TYPE_TX);
+            payload.taggedTransaction.tx() = txEnv.v2().tx;
+            break;
+        case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+#endif
         case ENVELOPE_TYPE_TX_FEE_BUMP:
             payload.taggedTransaction.type(ENVELOPE_TYPE_TX_FEE_BUMP);
-            payload.taggedTransaction.feeBump() = txEnv.feeBump().tx;
+            payload.taggedTransaction.feeBump() = txbridge::getFeeBumpTx(txEnv);
             break;
         default:
             abort();
@@ -435,9 +449,23 @@ signtxns(std::vector<TransactionEnvelope>& txEnvs, std::string netId,
 
         auto payloadHash = sha256(xdr::xdr_to_opaque(payload));
 
-        signatures.emplace_back(
-            SignatureUtils::getHint(sk.getPublicKey().ed25519()),
-            sk.sign(payloadHash));
+#ifdef CAP_0091_KEYED_SIGNATURES
+        if (isV2)
+        {
+            // V2 envelopes get an Ed25519 signature that names the full key.
+            TransactionSignature sig(TX_SIGNATURE_ED25519);
+            sig.ed25519().ed25519 = sk.getPublicKey().ed25519();
+            auto raw = sk.sign(payloadHash);
+            std::copy(raw.begin(), raw.end(), sig.ed25519().signature.begin());
+            txbridge::getSignaturesV2(txEnv).emplace_back(std::move(sig));
+        }
+        else
+#endif
+        {
+            txbridge::getSignatures(txEnv).emplace_back(
+                SignatureUtils::getHint(sk.getPublicKey().ed25519()),
+                sk.sign(payloadHash));
+        }
 
         auto out = xdr::xdr_to_opaque(txEnv);
         if (base64)

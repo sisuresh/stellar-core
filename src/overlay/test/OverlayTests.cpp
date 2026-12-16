@@ -3530,6 +3530,16 @@ TEST_CASE("populateSignatureCache tests", "[overlay]")
     VirtualClock clock;
     Config cfg = getTestConfig();
     cfg.BACKGROUND_TX_SIG_VERIFICATION = true;
+    // Signed payload signers can only be added via SetOptions before
+    // TX_SIGNATURE_V2_PROTOCOL_VERSION, so start before it if needed, add such
+    // a signer below, then upgrade to the version under test.
+    uint32_t const testVersion = cfg.TESTING_UPGRADE_LEDGER_PROTOCOL_VERSION;
+    if (protocolVersionStartsFrom(testVersion,
+                                  TX_SIGNATURE_V2_PROTOCOL_VERSION))
+    {
+        cfg.TESTING_UPGRADE_LEDGER_PROTOCOL_VERSION =
+            static_cast<uint32_t>(TX_SIGNATURE_V2_PROTOCOL_VERSION) - 1;
+    }
     auto app = createTestApplication(clock, cfg);
 
     constexpr int64_t INITIAL_BALANCE = 10000000000;
@@ -3567,6 +3577,35 @@ TEST_CASE("populateSignatureCache tests", "[overlay]")
     auto nonExistentAccountSk = SecretKey::pseudoRandomForTesting();
     auto nonExistentFeeSourceSk = SecretKey::pseudoRandomForTesting();
     auto nonExistentFeeSource = TestAccount{*app, nonExistentFeeSourceSk};
+
+    // An account that can only be authorized via an ed25519 signed payload
+    // signer (master key weight 0).
+    auto payloadAccountSk = txtest::getAccount("payloadaccount");
+    auto payloadAccount =
+        app->getRoot()->create(payloadAccountSk, INITIAL_BALANCE);
+    SignerKey payloadSignerKey;
+    payloadSignerKey.type(SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD);
+    payloadSignerKey.ed25519SignedPayload().ed25519 =
+        payloadAccountSk.getPublicKey().ed25519();
+    payloadSignerKey.ed25519SignedPayload().payload = {'t', 'e', 's', 't'};
+    txtest::applyTx(
+        payloadAccount.tx({txtest::setOptions(
+            txtest::setSigner(Signer{payloadSignerKey, 1}) |
+            txtest::setMasterWeight(0) | txtest::setLowThreshold(1) |
+            txtest::setMedThreshold(1) | txtest::setHighThreshold(1))}),
+        *app);
+
+    if (app->getLedgerManager()
+            .getLastClosedLedgerHeader()
+            .header.ledgerVersion != testVersion)
+    {
+        LedgerUpgrade upgrade{LEDGER_UPGRADE_VERSION};
+        upgrade.newLedgerVersion() = testVersion;
+        txtest::executeUpgrade(*app, upgrade);
+    }
+    REQUIRE(app->getLedgerManager()
+                .getLastClosedLedgerHeader()
+                .header.ledgerVersion == testVersion);
 
     resetCache();
 
@@ -3655,31 +3694,20 @@ TEST_CASE("populateSignatureCache tests", "[overlay]")
 
     SECTION("Ed25519 signed payload signer cached during overlay validation")
     {
-        // Add an ed25519 signed payload signer to testAccount and remove the
-        // master key, so the account can only be authorized via the payload
-        // signer.
-        SignerKey signerKey;
-        signerKey.type(SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD);
-        signerKey.ed25519SignedPayload().ed25519 =
-            testAccountSk.getPublicKey().ed25519();
-        signerKey.ed25519SignedPayload().payload = {'t', 'e', 's', 't'};
-
-        auto setOptionsTx = testAccount.tx({txtest::setOptions(
-            txtest::setSigner(Signer{signerKey, 1}) |
-            txtest::setMasterWeight(0) | txtest::setLowThreshold(1) |
-            txtest::setMedThreshold(1) | txtest::setHighThreshold(1))});
-        txtest::applyTx(setOptionsTx, *app);
+        // payloadAccount can only be authorized via its signed payload signer
+        // (added in the common setup above, before the version under test).
+        auto const& signerKey = payloadSignerKey;
 
         // Create a payment tx signed only with the payload signer
         auto payTx = txtest::transactionFromOperations(
-            *app, testAccountSk, testAccount.nextSequenceNumber(),
-            {txtest::payment(testAccountSk.getPublicKey(), PAYMENT_AMOUNT)});
+            *app, payloadAccountSk, payloadAccount.nextSequenceNumber(),
+            {txtest::payment(payloadAccountSk.getPublicKey(), PAYMENT_AMOUNT)});
         auto& sigs = txbridge::getSignatures(payTx);
         sigs.clear();
 
         DecoratedSignature sig;
         sig.signature =
-            testAccountSk.sign(signerKey.ed25519SignedPayload().payload);
+            payloadAccountSk.sign(signerKey.ed25519SignedPayload().payload);
         sig.hint = SignatureUtils::getSignedPayloadHint(
             signerKey.ed25519SignedPayload());
         payTx->addSignature(sig);

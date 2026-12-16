@@ -16,6 +16,7 @@
 #include "main/Config.h"
 #include "overlay/Peer.h"
 #include "transactions/MutableTransactionResult.h"
+#include "transactions/TransactionBridge.h"
 #include "transactions/TransactionUtils.h"
 #include "util/GlobalChecks.h"
 #include "util/Logging.h"
@@ -1257,10 +1258,16 @@ TxSetXDRFrame::sizeOpTotalForLogging() const
             txOps = tx.v0().tx.operations.size();
             break;
         case ENVELOPE_TYPE_TX:
-            txOps = tx.v1().tx.operations.size();
+#ifdef CAP_0091_KEYED_SIGNATURES
+        case ENVELOPE_TYPE_TX_V2:
+#endif
+            txOps = txbridge::getOperations(tx).size();
             break;
         case ENVELOPE_TYPE_TX_FEE_BUMP:
-            txOps = 1 + tx.feeBump().tx.innerTx.v1().tx.operations.size();
+#ifdef CAP_0091_KEYED_SIGNATURES
+        case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
+#endif
+            txOps = 1 + txbridge::getOperations(tx).size();
             break;
         default:
             break;

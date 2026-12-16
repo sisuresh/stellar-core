@@ -126,13 +126,47 @@ shouldUpdateSeqNumInPreApply(MutableTransactionResultBase const& txResult)
 using namespace std;
 using namespace stellar::txbridge;
 
+namespace
+{
+bool
+isV1OrV2(TransactionEnvelope const& env)
+{
+#ifdef CAP_0091_KEYED_SIGNATURES
+    return env.type() == ENVELOPE_TYPE_TX || env.type() == ENVELOPE_TYPE_TX_V2;
+#else
+    return env.type() == ENVELOPE_TYPE_TX;
+#endif
+}
+
+// The Transaction body of a V1 or V2 envelope (they share the same type).
+Transaction const&
+v1OrV2Tx(TransactionEnvelope const& env)
+{
+#ifdef CAP_0091_KEYED_SIGNATURES
+    return env.type() == ENVELOPE_TYPE_TX_V2 ? env.v2().tx : env.v1().tx;
+#else
+    return env.v1().tx;
+#endif
+}
+
+Transaction&
+v1OrV2Tx(TransactionEnvelope& env)
+{
+#ifdef CAP_0091_KEYED_SIGNATURES
+    return env.type() == ENVELOPE_TYPE_TX_V2 ? env.v2().tx : env.v1().tx;
+#else
+    return env.v1().tx;
+#endif
+}
+}
+
 TransactionFrame::TransactionFrame(Hash const& networkID,
                                    TransactionEnvelope const& envelope)
     : mEnvelope(envelope), mNetworkID(networkID)
 {
     auto const& ops = mEnvelope.type() == ENVELOPE_TYPE_TX_V0
                           ? mEnvelope.v0().tx.operations
-                          : mEnvelope.v1().tx.operations;
+                          : v1OrV2Tx(mEnvelope).operations;
 
     for (uint32_t i = 0; i < ops.size(); i++)
     {
@@ -171,7 +205,7 @@ TransactionFrame::getContentsHash() const
         else
         {
             mContentsHash = sha256(xdr::xdr_to_opaque(
-                mNetworkID, ENVELOPE_TYPE_TX, mEnvelope.v1().tx));
+                mNetworkID, ENVELOPE_TYPE_TX, v1OrV2Tx(mEnvelope)));
         }
     }
 #ifdef _DEBUG
@@ -206,7 +240,7 @@ SequenceNumber
 TransactionFrame::getSeqNum() const
 {
     return mEnvelope.type() == ENVELOPE_TYPE_TX_V0 ? mEnvelope.v0().tx.seqNum
-                                                   : mEnvelope.v1().tx.seqNum;
+                                                   : v1OrV2Tx(mEnvelope).seqNum;
 }
 
 AccountID
@@ -224,7 +258,7 @@ TransactionFrame::getSourceID() const
         res.ed25519() = mEnvelope.v0().tx.sourceAccountEd25519;
         return res;
     }
-    return toAccountID(mEnvelope.v1().tx.sourceAccount);
+    return toAccountID(v1OrV2Tx(mEnvelope).sourceAccount);
 }
 
 MuxedAccount
@@ -236,7 +270,7 @@ TransactionFrame::getSourceAccount() const
         acc.ed25519() = mEnvelope.v0().tx.sourceAccountEd25519;
         return acc;
     }
-    return mEnvelope.v1().tx.sourceAccount;
+    return v1OrV2Tx(mEnvelope).sourceAccount;
 }
 
 uint32_t
@@ -244,7 +278,7 @@ TransactionFrame::getNumOperations() const
 {
     return mEnvelope.type() == ENVELOPE_TYPE_TX_V0
                ? static_cast<uint32_t>(mEnvelope.v0().tx.operations.size())
-               : static_cast<uint32_t>(mEnvelope.v1().tx.operations.size());
+               : static_cast<uint32_t>(v1OrV2Tx(mEnvelope).operations.size());
 }
 
 std::vector<std::shared_ptr<OperationFrame const>> const&
@@ -299,24 +333,24 @@ TransactionFrame::getRawOperations() const
 {
     return mEnvelope.type() == ENVELOPE_TYPE_TX_V0
                ? mEnvelope.v0().tx.operations
-               : mEnvelope.v1().tx.operations;
+               : v1OrV2Tx(mEnvelope).operations;
 }
 
 bool
 TransactionFrame::validateSorobanTxForFlooding(
     UnorderedSet<LedgerKey> const& keysToFilter) const
 {
-    if (!isSoroban() || mEnvelope.type() != ENVELOPE_TYPE_TX)
+    if (!isSoroban() || !isV1OrV2(mEnvelope))
     {
         return true;
     }
 
-    if (mEnvelope.v1().tx.ext.v() != 1)
+    if (v1OrV2Tx(mEnvelope).ext.v() != 1)
     {
         return true;
     }
 
-    auto const& sorobanData = mEnvelope.v1().tx.ext.sorobanData();
+    auto const& sorobanData = v1OrV2Tx(mEnvelope).ext.sorobanData();
     auto checkKeys = [&keysToFilter](auto const& keys) {
         for (auto const& key : keys)
         {
@@ -373,7 +407,7 @@ int64_t
 TransactionFrame::getFullFee() const
 {
     return mEnvelope.type() == ENVELOPE_TYPE_TX_V0 ? mEnvelope.v0().tx.fee
-                                                   : mEnvelope.v1().tx.fee;
+                                                   : v1OrV2Tx(mEnvelope).fee;
 }
 
 int64_t
@@ -461,7 +495,7 @@ TransactionFrame::checkExtraSigners(SignatureChecker& signatureChecker) const
     ZoneScoped;
     if (extraSignersExist())
     {
-        auto const& extraSigners = mEnvelope.v1().tx.cond.v2().extraSigners;
+        auto const& extraSigners = v1OrV2Tx(mEnvelope).cond.v2().extraSigners;
         std::vector<Signer> signers;
 
         std::transform(extraSigners.begin(), extraSigners.end(),
@@ -608,14 +642,14 @@ SorobanResources const&
 TransactionFrame::sorobanResources() const
 {
     releaseAssertOrThrow(isSoroban());
-    return mEnvelope.v1().tx.ext.sorobanData().resources;
+    return v1OrV2Tx(mEnvelope).ext.sorobanData().resources;
 }
 
 SorobanTransactionData::_ext_t const&
 TransactionFrame::getResourcesExt() const
 {
     releaseAssertOrThrow(isSoroban());
-    return mEnvelope.v1().tx.ext.sorobanData().ext;
+    return v1OrV2Tx(mEnvelope).ext.sorobanData().ext;
 }
 
 MutableTxResultPtr
@@ -641,7 +675,7 @@ TransactionFrame::getTimeBounds() const
     }
     else
     {
-        auto const& cond = mEnvelope.v1().tx.cond;
+        auto const& cond = v1OrV2Tx(mEnvelope).cond;
         switch (cond.type())
         {
         case PRECOND_NONE:
@@ -667,9 +701,9 @@ TransactionFrame::getTimeBounds() const
 std::optional<LedgerBounds const> const
 TransactionFrame::getLedgerBounds() const
 {
-    if (mEnvelope.type() == ENVELOPE_TYPE_TX)
+    if (isV1OrV2(mEnvelope))
     {
-        auto const& cond = mEnvelope.v1().tx.cond;
+        auto const& cond = v1OrV2Tx(mEnvelope).cond;
         if (cond.type() == PRECOND_V2 && cond.v2().ledgerBounds)
         {
             return std::optional<LedgerBounds const>(*cond.v2().ledgerBounds);
@@ -682,9 +716,9 @@ TransactionFrame::getLedgerBounds() const
 Duration
 TransactionFrame::getMinSeqAge() const
 {
-    if (mEnvelope.type() == ENVELOPE_TYPE_TX)
+    if (isV1OrV2(mEnvelope))
     {
-        auto& cond = mEnvelope.v1().tx.cond;
+        auto& cond = v1OrV2Tx(mEnvelope).cond;
         return cond.type() == PRECOND_V2 ? cond.v2().minSeqAge : 0;
     }
 
@@ -694,9 +728,9 @@ TransactionFrame::getMinSeqAge() const
 uint32
 TransactionFrame::getMinSeqLedgerGap() const
 {
-    if (mEnvelope.type() == ENVELOPE_TYPE_TX)
+    if (isV1OrV2(mEnvelope))
     {
-        auto& cond = mEnvelope.v1().tx.cond;
+        auto& cond = v1OrV2Tx(mEnvelope).cond;
         return cond.type() == PRECOND_V2 ? cond.v2().minSeqLedgerGap : 0;
     }
 
@@ -706,9 +740,9 @@ TransactionFrame::getMinSeqLedgerGap() const
 std::optional<SequenceNumber const> const
 TransactionFrame::getMinSeqNum() const
 {
-    if (mEnvelope.type() == ENVELOPE_TYPE_TX)
+    if (isV1OrV2(mEnvelope))
     {
-        auto& cond = mEnvelope.v1().tx.cond;
+        auto& cond = v1OrV2Tx(mEnvelope).cond;
         if (cond.type() == PRECOND_V2 && cond.v2().minSeqNum)
         {
             return std::optional<SequenceNumber const>(*cond.v2().minSeqNum);
@@ -721,16 +755,16 @@ TransactionFrame::getMinSeqNum() const
 bool
 TransactionFrame::extraSignersExist() const
 {
-    return mEnvelope.type() == ENVELOPE_TYPE_TX &&
-           mEnvelope.v1().tx.cond.type() == PRECOND_V2 &&
-           !mEnvelope.v1().tx.cond.v2().extraSigners.empty();
+    return isV1OrV2(mEnvelope) &&
+           v1OrV2Tx(mEnvelope).cond.type() == PRECOND_V2 &&
+           !v1OrV2Tx(mEnvelope).cond.v2().extraSigners.empty();
 }
 
 Memo const&
 TransactionFrame::getMemo() const
 {
     return mEnvelope.type() == ENVELOPE_TYPE_TX_V0 ? mEnvelope.v0().tx.memo
-                                                   : mEnvelope.v1().tx.memo;
+                                                   : v1OrV2Tx(mEnvelope).memo;
 }
 
 bool
@@ -1055,7 +1089,7 @@ TransactionFrame::accessesFrozenKey(SorobanNetworkConfig const& cfg) const
     // Soroban footprint: check if any readOnly/readWrite key is frozen
     if (isSoroban())
     {
-        auto const& sorobanData = mEnvelope.v1().tx.ext.sorobanData();
+        auto const& sorobanData = v1OrV2Tx(mEnvelope).ext.sorobanData();
         for (auto const& lk : sorobanData.resources.footprint.readOnly)
         {
             if (cfg.isKeyFrozen(lk))
@@ -1126,7 +1160,7 @@ int64
 TransactionFrame::declaredSorobanResourceFee() const
 {
     releaseAssertOrThrow(isSoroban());
-    return mEnvelope.v1().tx.ext.sorobanData().resourceFee;
+    return v1OrV2Tx(mEnvelope).ext.sorobanData().resourceFee;
 }
 
 FeePair
@@ -1255,6 +1289,16 @@ TransactionFrame::commonValidPreSeqNum(
     auto const* cfg = ledgerView.getSorobanNetworkConfig();
     auto header = ledgerView.getLedgerHeader();
     uint32_t ledgerVersion = header.current().ledgerVersion;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    if (mEnvelope.type() == ENVELOPE_TYPE_TX_V2 &&
+        protocolVersionIsBefore(ledgerVersion,
+                                TX_SIGNATURE_V2_PROTOCOL_VERSION))
+    {
+        txResult.setInnermostError(txNOT_SUPPORTED);
+        return std::nullopt;
+    }
+#endif
+
     if ((protocolVersionIsBefore(ledgerVersion, ProtocolVersion::V_13) &&
          (mEnvelope.type() == ENVELOPE_TYPE_TX ||
           hasMuxedAccount(mEnvelope))) ||
@@ -1266,8 +1310,7 @@ TransactionFrame::commonValidPreSeqNum(
     }
 
     if (protocolVersionIsBefore(ledgerVersion, ProtocolVersion::V_19) &&
-        mEnvelope.type() == ENVELOPE_TYPE_TX &&
-        mEnvelope.v1().tx.cond.type() == PRECOND_V2)
+        isV1OrV2(mEnvelope) && v1OrV2Tx(mEnvelope).cond.type() == PRECOND_V2)
     {
         txResult.setInnermostError(txNOT_SUPPORTED);
         return std::nullopt;
@@ -1275,7 +1318,7 @@ TransactionFrame::commonValidPreSeqNum(
 
     if (extraSignersExist())
     {
-        auto const& extraSigners = mEnvelope.v1().tx.cond.v2().extraSigners;
+        auto const& extraSigners = v1OrV2Tx(mEnvelope).cond.v2().extraSigners;
 
         static_assert(decltype(PreconditionsV2::extraSigners)::max_size() == 2);
         if (extraSigners.size() == 2 && extraSigners[0] == extraSigners[1])
@@ -1334,7 +1377,7 @@ TransactionFrame::commonValidPreSeqNum(
             return std::nullopt;
         }
 
-        auto const& sorobanData = mEnvelope.v1().tx.ext.sorobanData();
+        auto const& sorobanData = v1OrV2Tx(mEnvelope).ext.sorobanData();
         bool validateResourceFee = true;
         // Starting from protocol 23 allow fee bump transactions to have an
         // inner transaction with insufficient full fee.
@@ -1416,12 +1459,12 @@ TransactionFrame::commonValidPreSeqNum(
     {
         if (protocolVersionStartsFrom(ledgerVersion, ProtocolVersion::V_21))
         {
-            if (mEnvelope.type() == ENVELOPE_TYPE_TX &&
-                mEnvelope.v1().tx.ext.v() != 0
+            if (isV1OrV2(mEnvelope) &&
+                v1OrV2Tx(mEnvelope).ext.v() != 0
 #ifdef BUILD_TESTS
                 // For loadgen testing, allow sorobanData extension for padding
                 &&
-                (mEnvelope.v1().tx.ext.sorobanData().ext.v() != 1 ||
+                (v1OrV2Tx(mEnvelope).ext.sorobanData().ext.v() != 1 ||
                  !app.getConfig().ARTIFICIALLY_GENERATE_LOAD_FOR_TESTING ||
                  app.getConfig()
                          .LOADGEN_BYTE_COUNT_DISTRIBUTION_FOR_TESTING.size() ==
@@ -1771,8 +1814,7 @@ TransactionFrame::XDRProvidesValidFee() const
 {
     if (isSoroban())
     {
-        if (mEnvelope.type() != ENVELOPE_TYPE_TX ||
-            mEnvelope.v1().tx.ext.v() != 1)
+        if (!isV1OrV2(mEnvelope) || v1OrV2Tx(mEnvelope).ext.v() != 1)
         {
             return false;
         }
@@ -1854,7 +1896,7 @@ TransactionFrame::checkValidWithOptionallyChargedFee(
 
     SignatureChecker signatureChecker{
         ledgerView.getLedgerHeader().current().ledgerVersion, getContentsHash(),
-        getSignatures(mEnvelope), isOverlayValidation};
+        mEnvelope, isOverlayValidation};
 
     std::optional<FeePair> sorobanResourceFee;
     SorobanNetworkConfig const* sorobanConfig = nullptr;
@@ -2010,8 +2052,8 @@ TransactionFrame::apply(
 static void
 maybeTriggerTestInternalError(TransactionEnvelope const& env)
 {
-    auto memo =
-        env.type() == ENVELOPE_TYPE_TX_V0 ? env.v0().tx.memo : env.v1().tx.memo;
+    auto memo = env.type() == ENVELOPE_TYPE_TX_V0 ? env.v0().tx.memo
+                                                  : v1OrV2Tx(env).memo;
     if (memo.type() == MEMO_TEXT && memo.text() == "txINTERNAL_ERROR")
     {
         throw std::runtime_error(
@@ -2053,13 +2095,13 @@ TransactionFrame::commonPreApply(bool chargeFee, AppConnector& app,
     if (txResult.hasReplayTransactionResult())
     {
         signatureChecker = std::make_unique<AlwaysValidSignatureChecker>(
-            ledgerVersion, getContentsHash(), getSignatures(mEnvelope));
+            ledgerVersion, getContentsHash(), mEnvelope);
     }
     else
     {
 #endif // BUILD_TESTS
         signatureChecker = std::make_unique<SignatureChecker>(
-            ledgerVersion, getContentsHash(), getSignatures(mEnvelope));
+            ledgerVersion, getContentsHash(), mEnvelope);
 #ifdef BUILD_TESTS
     }
 #endif // BUILD_TESTS

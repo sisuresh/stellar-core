@@ -72,6 +72,13 @@ TransactionResult expectedResult(int64_t fee, size_t opsCount,
                                  TransactionResultCode code,
                                  std::vector<ExpectedOpResult> ops = {});
 
+// Adds `signer` to `accountID` by writing the account entry directly,
+// bypassing SetOptions validation (e.g. for signed payload signers, which
+// SetOptions no longer accepts from TX_SIGNATURE_V2_PROTOCOL_VERSION). Only
+// valid for TESTDB_IN_MEMORY apps.
+void addSignerBypassingSetOptions(Application& app, AccountID const& accountID,
+                                  Signer const& signer);
+
 bool applyCheck(TransactionTestFramePtr const& tx, Application& app,
                 bool checkSeqNum = true);
 void applyTx(TransactionTestFramePtr const& tx, Application& app,

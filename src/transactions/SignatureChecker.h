@@ -24,6 +24,21 @@ class SignatureChecker
         uint32_t protocolVersion, Hash const& contentsHash,
         xdr::xvector<DecoratedSignature, 20> const& signatures,
         bool isOverlayValidation = false);
+#ifdef CAP_0091_KEYED_SIGNATURES
+    // Same, but for V2 envelopes: each signature is either a legacy
+    // DecoratedSignature (matched by hint) or an Ed25519 signature naming the
+    // full public key of its signer (verified at most once per checker).
+    explicit SignatureChecker(
+        uint32_t protocolVersion, Hash const& contentsHash,
+        xdr::xvector<TransactionSignature, 20> const& signatures,
+        bool isOverlayValidation = false);
+#endif
+    // Picks the signature vector (of the tx, or the fee bump) that belongs to
+    // `envelope`.
+    explicit SignatureChecker(uint32_t protocolVersion,
+                              Hash const& contentsHash,
+                              TransactionEnvelope const& envelope,
+                              bool isOverlayValidation = false);
 #ifdef BUILD_TESTS
     virtual bool checkSignature(std::vector<Signer> const& signersV,
                                 int32_t neededWeight);
@@ -59,13 +74,35 @@ class SignatureChecker
   private:
     uint32_t mProtocolVersion;
     Hash const& mContentsHash;
-    xdr::xvector<DecoratedSignature, 20> const& mSignatures;
+    // Exactly one of these is non-null. The pointed-to vectors are owned by the
+    // envelope and must outlive the checker.
+    xdr::xvector<DecoratedSignature, 20> const* mLegacySignatures{nullptr};
+#ifdef CAP_0091_KEYED_SIGNATURES
+    xdr::xvector<TransactionSignature, 20> const* mV2Signatures{nullptr};
+#endif
     bool mTrackCacheMetrics{true};
 
     // Whether this checker enforces TX_ED25519_VERIFY_BUDGET.
     bool const mEnforceVerifyBudget;
 
     std::vector<bool> mUsedSignatures;
+
+    size_t numSignatures() const;
+#ifdef CAP_0091_KEYED_SIGNATURES
+    // Memoized verification result of each keyed (TX_SIGNATURE_ED25519)
+    // signature, indexed like the signature vector.
+    enum class KeyedResult : uint8_t
+    {
+        UNKNOWN,
+        VALID,
+        INVALID
+    };
+    std::vector<KeyedResult> mKeyedResults;
+
+    // Verifies (at most once) keyed signature `i` and returns whether it is
+    // valid. Counts once against the verification budget.
+    bool verifyKeyed(size_t i);
+#endif
 
     // Number of ed25519 verifications performed by this checker
     uint32_t mTxEd25519Verifications{0};
@@ -93,6 +130,14 @@ class AlwaysValidSignatureChecker : public SignatureChecker
         xdr::xvector<DecoratedSignature, 20> const& signatures,
         bool isOverlayValidation = false)
         : SignatureChecker(protocolVersion, contentsHash, signatures,
+                           isOverlayValidation)
+    {
+    }
+    AlwaysValidSignatureChecker(uint32_t protocolVersion,
+                                Hash const& contentsHash,
+                                TransactionEnvelope const& envelope,
+                                bool isOverlayValidation = false)
+        : SignatureChecker(protocolVersion, contentsHash, envelope,
                            isOverlayValidation)
     {
     }
