@@ -3809,7 +3809,7 @@ TEST_CASE("keyed signature checker", "[tx][signature]")
 
 TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
 {
-    Config cfg = getTestConfig(0, Config::TESTDB_IN_MEMORY);
+    Config cfg = getTestConfig();
     VirtualClock clock;
     auto app = createTestApplication(clock, cfg);
     auto root = app->getRoot();

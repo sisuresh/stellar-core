@@ -6253,7 +6253,8 @@ TEST_CASE("overly large soroban values are handled gracefully", "[tx][soroban]")
         return invocation.getResultCode();
     };
 
-    auto runTest = [&](std::string const& fnName, bool omitSuccess = false) {
+    auto runTest = [&](std::string const& fnName, bool omitSuccess = false,
+                       bool instanceStorage = false) {
         if (!omitSuccess)
         {
             // Successful call (5^2 entries)
@@ -6261,10 +6262,17 @@ TEST_CASE("overly large soroban values are handled gracefully", "[tx][soroban]")
                     InvokeHostFunctionResultCode::INVOKE_HOST_FUNCTION_SUCCESS);
         }
         // Non-serializable value, but not too deep -
-        // should run out of budget (2^99 entries).
-        REQUIRE(invoke(fnName, 2, 99) ==
-                InvokeHostFunctionResultCode::
-                    INVOKE_HOST_FUNCTION_RESOURCE_LIMIT_EXCEEDED);
+        // should run out of budget (2^99 entries). From p31 the instance
+        // storage map counts as one more depth level, so this already hits the
+        // depth limit.
+        REQUIRE(
+            invoke(fnName, 2, 99) ==
+            (instanceStorage &&
+                     protocolVersionStartsFrom(test.getLedgerVersion(),
+                                               ProtocolVersion::V_31)
+                 ? InvokeHostFunctionResultCode::INVOKE_HOST_FUNCTION_TRAPPED
+                 : InvokeHostFunctionResultCode::
+                       INVOKE_HOST_FUNCTION_RESOURCE_LIMIT_EXCEEDED));
         // A wide and not so deep value should exceed budget as well.
         REQUIRE(invoke(fnName, 10000, 50) ==
                 InvokeHostFunctionResultCode::
@@ -6294,11 +6302,11 @@ TEST_CASE("overly large soroban values are handled gracefully", "[tx][soroban]")
     }
     SECTION("store in instance storage")
     {
-        runTest("store_instance");
+        runTest("store_instance", false, true);
     }
     SECTION("store in instance storage key")
     {
-        runTest("store_instance_key");
+        runTest("store_instance_key", false, true);
     }
     SECTION("event topic")
     {
@@ -7861,7 +7869,8 @@ TEST_CASE("Module cache across protocol versions", "[tx][soroban][modulecache]")
     // On the other hand, sometimes vnext is configured to point to an actual
     // work-in-progress next host, in which case there _is_ a separate module
     // cache and the following line of code should be commented-out.
-    moduleCacheProtocolCount -= 1;
+    //
+    // moduleCacheProtocolCount -= 1;
 #endif
     REQUIRE(app->getLedgerManager()
                 .getSorobanMetrics()
