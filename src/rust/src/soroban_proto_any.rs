@@ -139,7 +139,7 @@ fn non_metered_xdr_from_cxx_buf<T: ReadXdr>(buf: &CxxBuf) -> Result<T, HostError
         Cursor::new(buf.data.as_slice()),
         Limits {
             depth: MARSHALLING_STACK_LIMIT,
-            len: buf.data.len(),
+            len: buf.data.len() as _,
         },
     ))
     // We only expect this to be called for safe, internal conversions, so this
@@ -709,7 +709,7 @@ pub(crate) fn rustbuf_containing_scval_to_string(buf: &RustBuf) -> String {
         Cursor::new(buf.data.as_slice()),
         Limits {
             depth: MARSHALLING_STACK_LIMIT,
-            len: buf.data.len(),
+            len: buf.data.len() as _,
         },
     )) {
         format!("{:?}", val)
@@ -725,7 +725,7 @@ pub(crate) fn rustbuf_containing_diagnostic_event_to_string(buf: &RustBuf) -> St
         Cursor::new(buf.data.as_slice()),
         Limits {
             depth: MARSHALLING_STACK_LIMIT,
-            len: buf.data.len(),
+            len: buf.data.len() as _,
         },
     )) {
         format!("{:?}", val)
@@ -808,7 +808,7 @@ pub(crate) fn can_parse_transaction(xdr: &CxxBuf, depth_limit: u32) -> bool {
         Cursor::new(xdr.data.as_slice()),
         Limits {
             depth: depth_limit,
-            len: xdr.data.len(),
+            len: xdr.data.len() as _,
         },
     ));
     res.is_ok()
