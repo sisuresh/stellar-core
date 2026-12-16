@@ -1346,69 +1346,21 @@ hasMuxedAccount(TransactionEnvelope const& e)
     return c.mHasMuxedAccount;
 }
 
-#ifdef CAP_0091_KEYED_SIGNATURES
-namespace
-{
-// WORKAROUND: the Rust XDR crates linked into core do not know the V2
-// transaction envelope types (the XDR is gated by CAP_0091_KEYED_SIGNATURES,
-// which only next-protocol builds define) so they cannot parse them. V2
-// envelopes only differ from V1 in their signatures, so for the Rust parse
-// check we replace each V2 envelope by its V1 equivalent without signatures.
-void
-stripV2ForRustParse(FeeBumpTransaction& fb)
-{
-    if (fb.innerTx.type() == ENVELOPE_TYPE_TX_V2)
-    {
-        Transaction tx = std::move(fb.innerTx.v2().tx);
-        fb.innerTx.type(ENVELOPE_TYPE_TX);
-        fb.innerTx.v1().tx = std::move(tx);
-        fb.innerTx.v1().signatures.clear();
-    }
-}
-
-std::optional<TransactionEnvelope>
-makeRustParsableEnvelope(TransactionEnvelope const& envelope)
-{
-    switch (envelope.type())
-    {
-    case ENVELOPE_TYPE_TX_V2:
-    {
-        TransactionEnvelope res(ENVELOPE_TYPE_TX);
-        res.v1().tx = envelope.v2().tx;
-        return res;
-    }
-    case ENVELOPE_TYPE_TX_FEE_BUMP_V2:
-    {
-        TransactionEnvelope res(ENVELOPE_TYPE_TX_FEE_BUMP);
-        res.feeBump().tx = envelope.feeBumpV2().tx;
-        stripV2ForRustParse(res.feeBump().tx);
-        return res;
-    }
-    case ENVELOPE_TYPE_TX_FEE_BUMP:
-        if (envelope.feeBump().tx.innerTx.type() == ENVELOPE_TYPE_TX_V2)
-        {
-            TransactionEnvelope res = envelope;
-            stripV2ForRustParse(res.feeBump().tx);
-            return res;
-        }
-        return std::nullopt;
-    default:
-        return std::nullopt;
-    }
-}
-} // namespace
-#endif // CAP_0091_KEYED_SIGNATURES
-
 bool
 validateXDRForProtocol(uint32_t currProtocol, Config const& cfg,
                        TransactionEnvelope const& envelope)
 {
 #ifdef CAP_0091_KEYED_SIGNATURES
-    if (auto converted = makeRustParsableEnvelope(envelope))
+    // Hosts before TX_SIGNATURE_V2_PROTOCOL_VERSION cannot parse V2 envelopes;
+    // let them through so validation fails with txNOT_SUPPORTED.
+    if (protocolVersionIsBefore(currProtocol,
+                                TX_SIGNATURE_V2_PROTOCOL_VERSION) &&
+        (envelope.type() == ENVELOPE_TYPE_TX_V2 ||
+         envelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2 ||
+         (envelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP &&
+          envelope.feeBump().tx.innerTx.type() == ENVELOPE_TYPE_TX_V2)))
     {
-        // Depth of the V2 original is checked by the C++ parser when the
-        // envelope is deserialized; check the converted one against Rust.
-        return validateXDRForProtocol(currProtocol, cfg, *converted);
+        return true;
     }
 #endif
 
