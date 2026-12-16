@@ -1096,7 +1096,12 @@ TEST_CASE("invariant check concurrent with state advance", "[snapshot]")
             // it belongs to the snapshot at seq1 with correct data,
             // and flag any entry from a future ledger.
             for (auto type : {ACCOUNT, TRUSTLINE, OFFER, DATA,
-                              CLAIMABLE_BALANCE, LIQUIDITY_POOL})
+                              CLAIMABLE_BALANCE, LIQUIDITY_POOL
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+                              ,
+                              ML_DSA_KEY
+#endif
+                 })
             {
                 ledgerView.scanLiveEntriesOfType(
                     type, [&](BucketEntry const& be) -> Loop {

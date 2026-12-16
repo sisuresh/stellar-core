@@ -767,7 +767,12 @@ std::vector<LedgerKey>
 generateUniqueValidSorobanLedgerEntryKeys(size_t n)
 {
     return LedgerTestUtils::generateValidUniqueLedgerEntryKeysWithExclusions(
-        {OFFER, DATA, CLAIMABLE_BALANCE, LIQUIDITY_POOL, CONFIG_SETTING, TTL},
+        {OFFER, DATA, CLAIMABLE_BALANCE, LIQUIDITY_POOL, CONFIG_SETTING, TTL
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+         ,
+         ML_DSA_KEY
+#endif
+        },
         n);
 }
 
