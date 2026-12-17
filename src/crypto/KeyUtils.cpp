@@ -22,6 +22,9 @@ KeyUtils::getKeyVersionSize(strKey::StrKeyVersionByte keyVersion)
         return 32U;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
     case strKey::STRKEY_SIGNER_PUBLIC_KEY_HASH:
+        // TODO(CAP-0092): 36 bytes encode with base32 padding ("=") here
+        // but without it in the Go and Rust SDKs, which don't interoperate.
+        // Settle on a payload length that needs no padding in the CAP.
         return 36U; // 4 bytes for the key type and 32 for the key ID
 #endif
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:

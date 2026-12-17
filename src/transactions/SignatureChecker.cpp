@@ -154,6 +154,9 @@ SignatureChecker::verifyKeyed(size_t i)
 #endif
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
+// TODO(CAP-0092): fees and caching. ML-DSA verification has no
+// per-transaction budget and no verification cache yet, and its cost is not
+// reflected in fees. Both are open in the CAP.
 bool
 SignatureChecker::verifyMlDsa(size_t i, AccountID const& accountID)
 {
