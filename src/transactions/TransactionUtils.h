@@ -73,19 +73,30 @@ LedgerKey claimableBalanceKey(ClaimableBalanceID const& balanceID);
 LedgerKey liquidityPoolKey(PoolID const& poolID);
 LedgerKey poolShareTrustLineKey(AccountID const& accountID,
                                 PoolID const& poolID);
-#ifdef CAP_0092_ML_DSA_SIGNATURES
-LedgerKey mlDsaKeyKey(Hash const& keyID);
+#ifdef CAP_0091_KEYED_SIGNATURES
 // SHA-256 of the ENVELOPE_TYPE_SCOPED_TX_SIGNATURE HashIDPreimage: the message
-// an ML-DSA signature with `scope` signs for the transaction `txHash`.
+// a scoped signature with `scope` signs for the transaction `txHash`.
 Hash scopedTxSignatureHash(Hash const& networkID, Hash const& txHash,
                            SignatureScope const& scope);
 bool isScopeBitSet(SignatureScope const& scope, uint32_t bit);
-bool hasMlDsaSignature(xdr::xvector<TransactionSignature, 20> const& sigs);
-// True if every ML-DSA signature in `sigs` selects at least one check and
+// True if every scoped signature in `sigs` selects at least one check and
 // none above `maxCheck`.
-bool mlDsaScopesAreValid(xdr::xvector<TransactionSignature, 20> const& sigs,
-                         uint32_t maxCheck);
+bool signatureScopesAreValid(xdr::xvector<TransactionSignature, 20> const& sigs,
+                             uint32_t maxCheck);
 #endif
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+constexpr size_t ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
+LedgerKey signerPublicKeyKey(AccountID const& accountID, Hash const& keyID);
+Hash getSignerPublicKeyID(SignerPublicKey const& key);
+bool isSignerPublicKeyValid(SignerPublicKey const& key);
+// The SIGNER_KEY_TYPE_PUBLIC_KEY_HASH signer that accounts store for `key`.
+SignerKey toSignerPublicKeyHash(SignerPublicKey const& key);
+bool hasMlDsaSignature(xdr::xvector<TransactionSignature, 20> const& sigs);
+#endif
+// Number of subentries (reserve and sponsorship units) a signer counts as.
+uint32_t getSignerSubEntryCount(SignerKey const& key);
+uint32_t getSignersSubEntryCount(decltype(AccountEntry::signers)
+                                     const& signers);
 LedgerKey configSettingKey(ConfigSettingID const& configSettingID);
 LedgerKey contractDataKey(SCAddress const& contract, SCVal const& dataKey,
                           ContractDataDurability type);

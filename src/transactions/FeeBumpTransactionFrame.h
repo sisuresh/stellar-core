@@ -40,6 +40,7 @@ class FeeBumpTransactionFrame : public TransactionFrameBase
 
     bool checkAllTransactionSignatures(SignatureChecker& signatureChecker,
                                        LedgerEntryWrapper const& feeSource,
+                                       AbstractLedgerView const& ledgerView,
                                        uint32_t ledgerVersion) const override;
 
     // If check passes, returns the fee source account. Otherwise returns

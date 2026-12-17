@@ -133,6 +133,7 @@ class TransactionTestFrame : public TransactionFrameBase
 
     bool checkAllTransactionSignatures(SignatureChecker& signatureChecker,
                                        LedgerEntryWrapper const& sourceAccount,
+                                       AbstractLedgerView const& ledgerView,
                                        uint32_t ledgerVersion) const override;
 
     Hash const& getContentsHash() const override;

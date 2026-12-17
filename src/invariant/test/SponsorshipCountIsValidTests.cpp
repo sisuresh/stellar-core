@@ -78,7 +78,7 @@ TEST_CASE("sponsorship invariant", "[invariant][sponsorshipcountisvalid]")
         case CONTRACT_CODE:
         case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        case ML_DSA_KEY:
+        case SIGNER_PUBLIC_KEY:
 #endif
         default:
             abort();
@@ -127,6 +127,13 @@ TEST_CASE("sponsorship invariant", "[invariant][sponsorshipcountisvalid]")
         if (update)
         {
             auto signer = autocheck::generator<Signer>()(5);
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+            while (signer.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY ||
+                   signer.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
+            {
+                signer = autocheck::generator<Signer>()(5);
+            }
+#endif
             auto findRes = findSignerByKey(ae.signers.begin(), ae.signers.end(),
                                            signer.key);
             auto it = ae.signers.insert(findRes.first, signer);

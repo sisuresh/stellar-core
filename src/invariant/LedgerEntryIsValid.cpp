@@ -139,12 +139,12 @@ LedgerEntryIsValid::checkIsValid(LedgerEntry const& le,
     case TTL:
         return checkIsValid(le.data.ttl(), previous, version);
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
         if (le.ext.v() != 0)
         {
-            return "MlDsaKey is sponsored";
+            return "SignerPublicKey is sponsored";
         }
-        return checkIsValid(le.data.mlDsaKey(), previous, version);
+        return checkIsValid(le.data.signerPublicKey(), previous, version);
 #endif
     default:
         return "LedgerEntry has invalid type";
@@ -187,6 +187,14 @@ LedgerEntryIsValid::checkIsValid(AccountEntry const& ae, uint32 version) const
     {
         return "Account signers are not strictly increasing";
     }
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (std::any_of(ae.signers.begin(), ae.signers.end(), [](Signer const& s) {
+            return s.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY;
+        }))
+    {
+        return "Account has a full public key signer";
+    }
+#endif
     if (protocolVersionStartsFrom(version, ProtocolVersion::V_10))
     {
         if (!std::all_of(ae.signers.begin(), ae.signers.end(),
@@ -623,15 +631,18 @@ LedgerEntryIsValid::checkIsValid(TTLEntry const& te,
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
 std::string
-LedgerEntryIsValid::checkIsValid(MlDsaKeyEntry const& mk,
+LedgerEntryIsValid::checkIsValid(SignerPublicKeyEntry const& spk,
                                  LedgerEntry const* previous,
                                  uint32_t version) const
 {
-    // The key is the hash of the public key, so this also rules out
-    // modification.
-    if (mk.keyID != sha256(mk.publicKey))
+    if (!isSignerPublicKeyValid(spk.publicKey))
     {
-        return "MlDsaKey keyID is not the hash of publicKey";
+        return "SignerPublicKey has an invalid key";
+    }
+    // The key ID is the hash of the key, so this also rules out modification.
+    if (spk.keyID != getSignerPublicKeyID(spk.publicKey))
+    {
+        return "SignerPublicKey keyID is not the hash of publicKey";
     }
     return {};
 }

@@ -53,7 +53,7 @@ getMult(LedgerEntry const& le)
     case TTL:
     case LIQUIDITY_POOL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         throw std::runtime_error("invalid LedgerEntry type");
     default:
@@ -81,7 +81,7 @@ getAccountID(LedgerEntry const& le)
     case CLAIMABLE_BALANCE:
     case LIQUIDITY_POOL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         throw std::runtime_error("invalid LedgerEntry type");
     default:
@@ -115,12 +115,15 @@ updateCounters(LedgerEntry const& le,
         if (hasAccountEntryExtV2(ae))
         {
             auto const& extV2 = ae.ext.v1().ext.v2();
-            for (auto const& s : extV2.signerSponsoringIDs)
+            for (size_t i = 0; i < extV2.signerSponsoringIDs.size(); ++i)
             {
+                auto const& s = extV2.signerSponsoringIDs[i];
                 if (s)
                 {
-                    numSponsoring[*s] += sign;
-                    numSponsored[le.data.account().accountID] += sign;
+                    int64_t mult =
+                        sign * getSignerSubEntryCount(ae.signers.at(i).key);
+                    numSponsoring[*s] += mult;
+                    numSponsored[le.data.account().accountID] += mult;
                 }
             }
         }

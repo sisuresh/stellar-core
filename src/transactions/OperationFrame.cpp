@@ -28,7 +28,6 @@
 #include "transactions/PathPaymentStrictReceiveOpFrame.h"
 #include "transactions/PathPaymentStrictSendOpFrame.h"
 #include "transactions/PaymentOpFrame.h"
-#include "transactions/RegisterMlDsaKeyOpFrame.h"
 #include "transactions/RestoreFootprintOpFrame.h"
 #include "transactions/RevokeSponsorshipOpFrame.h"
 #include "transactions/SetOptionsOpFrame.h"
@@ -124,10 +123,6 @@ OperationFrame::makeHelper(Operation const& op, TransactionFrame const& tx,
         return std::make_shared<ExtendFootprintTTLOpFrame>(op, tx);
     case RESTORE_FOOTPRINT:
         return std::make_shared<RestoreFootprintOpFrame>(op, tx);
-#ifdef CAP_0092_ML_DSA_SIGNATURES
-    case REGISTER_ML_DSA_KEY:
-        return std::make_shared<RegisterMlDsaKeyOpFrame>(op, tx);
-#endif
     default:
         ostringstream err;
         err << "Unknown Tx type: " << op.body.type();

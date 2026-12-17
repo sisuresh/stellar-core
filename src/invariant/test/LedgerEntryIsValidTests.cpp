@@ -106,7 +106,8 @@ TEST_CASE("Modify ClaimableBalanceEntry",
 }
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-TEST_CASE("Modify MlDsaKeyEntry", "[invariant][ledgerentryisvalid][mldsa]")
+TEST_CASE("Modify SignerPublicKeyEntry",
+          "[invariant][ledgerentryisvalid][mldsa]")
 {
     Config cfg = getTestConfig(0, Config::TESTDB_IN_MEMORY);
     cfg.INVARIANT_CHECKS = {"LedgerEntryIsValid"};
@@ -115,12 +116,20 @@ TEST_CASE("Modify MlDsaKeyEntry", "[invariant][ledgerentryisvalid][mldsa]")
     Application::pointer app = createTestApplication(clock, cfg);
 
     LedgerEntry le;
-    le.data.type(ML_DSA_KEY);
-    le.data.mlDsaKey() = LedgerTestUtils::generateValidMlDsaKeyEntry(5);
+    le.data.type(SIGNER_PUBLIC_KEY);
+    le.data.signerPublicKey() =
+        LedgerTestUtils::generateValidSignerPublicKeyEntry(5);
 
     SECTION("keyID is not the hash of the public key")
     {
-        le.data.mlDsaKey().keyID[0] ^= 1;
+        le.data.signerPublicKey().keyID[0] ^= 1;
+        REQUIRE(!store(*app, makeUpdateList({le}, nullptr)));
+    }
+    SECTION("wrong key length")
+    {
+        auto& spk = le.data.signerPublicKey();
+        spk.publicKey.mlDsa65().resize(1951);
+        spk.keyID = getSignerPublicKeyID(spk.publicKey);
         REQUIRE(!store(*app, makeUpdateList({le}, nullptr)));
     }
     SECTION("sponsored")
@@ -133,13 +142,31 @@ TEST_CASE("Modify MlDsaKeyEntry", "[invariant][ledgerentryisvalid][mldsa]")
     {
         REQUIRE(store(*app, makeUpdateList({le}, nullptr)));
         auto modified = le;
-        modified.data.mlDsaKey().publicKey[0] ^= 1;
+        modified.data.signerPublicKey().publicKey.mlDsa65()[0] ^= 1;
         REQUIRE(!store(*app, makeUpdateList({modified}, {le})));
     }
     SECTION("unmodified")
     {
         REQUIRE(store(*app, makeUpdateList({le}, nullptr)));
         REQUIRE(store(*app, makeUpdateList({le}, {le})));
+    }
+    SECTION("account with a full public key signer")
+    {
+        LedgerEntry acc;
+        acc.data.type(ACCOUNT);
+        acc.data.account() = LedgerTestUtils::generateValidAccountEntry(5);
+        auto& ae = acc.data.account();
+        SignerKey key(SIGNER_KEY_TYPE_PUBLIC_KEY);
+        key.publicKey() = le.data.signerPublicKey().publicKey;
+        ae.signers.clear();
+        ae.signers.push_back(Signer{key, 1});
+        ae.numSubEntries = 1;
+        if (hasAccountEntryExtV2(ae))
+        {
+            ae.ext.v1().ext.v2().signerSponsoringIDs.clear();
+            ae.ext.v1().ext.v2().signerSponsoringIDs.resize(1);
+        }
+        REQUIRE(!store(*app, makeUpdateList({acc}, nullptr)));
     }
 }
 #endif

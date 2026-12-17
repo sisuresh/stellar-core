@@ -211,7 +211,7 @@ computeMultiplier(LedgerEntry const& le)
     case TTL:
     case LIQUIDITY_POOL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         throw std::runtime_error(
             "Invalid LedgerEntry type in SponsorshipUtils");
@@ -238,7 +238,7 @@ isSubentry(LedgerEntry const& le)
     case TTL:
     case LIQUIDITY_POOL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         throw std::runtime_error(
             "Invalid LedgerEntry type in SponsorshipUtils");
@@ -322,7 +322,8 @@ canEstablishSignerSponsorship(
         throw std::runtime_error("bad signer sponsorship");
     }
 
-    return canEstablishSponsorshipHelper(lh, sponsoringAcc, &sponsoredAcc, 1);
+    return canEstablishSponsorshipHelper(lh, sponsoringAcc, &sponsoredAcc,
+                                         getSignerSubEntryCount(signerIt->key));
 }
 
 SponsorshipResult
@@ -341,7 +342,8 @@ canRemoveSignerSponsorship(LedgerHeader const& lh,
         throw std::runtime_error("bad signer sponsorship");
     }
 
-    return canRemoveSponsorshipHelper(lh, sponsoringAcc, &sponsoredAcc, 1);
+    return canRemoveSponsorshipHelper(lh, sponsoringAcc, &sponsoredAcc,
+                                      getSignerSubEntryCount(signerIt->key));
 }
 
 SponsorshipResult
@@ -361,7 +363,7 @@ canTransferSignerSponsorship(
     }
 
     return canTransferSponsorshipHelper(lh, oldSponsoringAcc, newSponsoringAcc,
-                                        1);
+                                        getSignerSubEntryCount(signerIt->key));
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -427,13 +429,14 @@ establishSignerSponsorship(std::vector<Signer>::const_iterator const& signerIt,
                            LedgerEntry& sponsoredAcc)
 {
     size_t n = signerIt - sponsoredAcc.data.account().signers.begin();
+    uint32_t mult = getSignerSubEntryCount(signerIt->key);
 
     auto& extV2 = prepareAccountEntryExtensionV2(sponsoredAcc.data.account());
     extV2.signerSponsoringIDs.at(n).activate() =
         sponsoringAcc.data.account().accountID;
-    ++extV2.numSponsored;
-    ++prepareAccountEntryExtensionV2(sponsoringAcc.data.account())
-          .numSponsoring;
+    extV2.numSponsored += mult;
+    prepareAccountEntryExtensionV2(sponsoringAcc.data.account())
+        .numSponsoring += mult;
 }
 
 void
@@ -447,8 +450,10 @@ removeSignerSponsorship(std::vector<Signer>::const_iterator const& signerIt,
     accountIsSponsor(sponsoringID, sponsoringAcc);
 
     sponsoringID.reset();
-    --extV2.numSponsored;
-    --getAccountEntryExtensionV2(sponsoringAcc.data.account()).numSponsoring;
+    uint32_t mult = getSignerSubEntryCount(signerIt->key);
+    extV2.numSponsored -= mult;
+    getAccountEntryExtensionV2(sponsoringAcc.data.account()).numSponsoring -=
+        mult;
 }
 
 void
@@ -464,12 +469,14 @@ transferSignerSponsorship(std::vector<Signer>::const_iterator const& signerIt,
     accountIsSponsor(sponsoringID, oldSponsoringAcc);
 
     sponsoringID.activate() = newSponsoringAcc.data.account().accountID;
+    uint32_t mult = getSignerSubEntryCount(signerIt->key);
 
     // This could be the first interaction with sponsorships for
     // newSponsoringAcc, so prepare the extension
-    ++prepareAccountEntryExtensionV2(newSponsoringAcc.data.account())
-          .numSponsoring;
-    --getAccountEntryExtensionV2(oldSponsoringAcc.data.account()).numSponsoring;
+    prepareAccountEntryExtensionV2(newSponsoringAcc.data.account())
+        .numSponsoring += mult;
+    getAccountEntryExtensionV2(oldSponsoringAcc.data.account()).numSponsoring -=
+        mult;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -591,14 +598,14 @@ canRemoveEntryWithSponsorship(LedgerHeader const& lh, LedgerEntry const& le,
 
 SponsorshipResult
 canCreateSignerWithoutSponsorship(LedgerHeader const& lh,
-                                  LedgerEntry const& acc)
+                                  LedgerEntry const& acc, uint32_t mult)
 {
-    if (tooManyNumSubEntries(lh, acc, 1))
+    if (tooManyNumSubEntries(lh, acc, mult))
     {
         return SponsorshipResult::TOO_MANY_SUBENTRIES;
     }
 
-    if (getAvailableBalance(lh, acc) < lh.baseReserve)
+    if (getAvailableBalance(lh, acc) < (int64_t)mult * (int64_t)lh.baseReserve)
     {
         return SponsorshipResult::LOW_RESERVE;
     }
@@ -616,7 +623,8 @@ canCreateSignerWithSponsorship(
         throw std::runtime_error("sponsorship before version 14");
     }
 
-    if (tooManyNumSubEntries(lh, sponsoredAcc, 1))
+    if (tooManyNumSubEntries(lh, sponsoredAcc,
+                             getSignerSubEntryCount(signerIt->key)))
     {
         return SponsorshipResult::TOO_MANY_SUBENTRIES;
     }
@@ -627,9 +635,9 @@ canCreateSignerWithSponsorship(
 
 void
 canRemoveSignerWithoutSponsorship(LedgerHeader const& lh,
-                                  LedgerEntry const& acc)
+                                  LedgerEntry const& acc, uint32_t mult)
 {
-    if (acc.data.account().numSubEntries < 1)
+    if (acc.data.account().numSubEntries < mult)
     {
         throw std::runtime_error("invalid account state");
     }
@@ -638,20 +646,20 @@ canRemoveSignerWithoutSponsorship(LedgerHeader const& lh,
 void
 canRemoveSignerWithSponsorship(LedgerHeader const& lh,
                                LedgerEntry const& sponsoringAcc,
-                               LedgerEntry const& sponsoredAcc)
+                               LedgerEntry const& sponsoredAcc, uint32_t mult)
 {
     if (protocolVersionIsBefore(lh.ledgerVersion, ProtocolVersion::V_14))
     {
         throw std::runtime_error("sponsorship before version 14");
     }
 
-    if (getNumSponsoring(sponsoringAcc) < 1)
+    if (getNumSponsoring(sponsoringAcc) < mult)
     {
         throw std::runtime_error("invalid sponsoring account state");
     }
 
-    if (sponsoredAcc.data.account().numSubEntries < 1 ||
-        getNumSponsored(sponsoredAcc) < 1)
+    if (sponsoredAcc.data.account().numSubEntries < mult ||
+        getNumSponsored(sponsoredAcc) < mult)
     {
         throw std::runtime_error("invalid sponsored account state");
     }
@@ -706,10 +714,10 @@ removeEntryWithSponsorship(LedgerEntry& le, LedgerEntry& sponsoringAcc,
 }
 
 void
-createSignerWithoutSponsorship(LedgerEntry& acc)
+createSignerWithoutSponsorship(LedgerEntry& acc, uint32_t mult)
 {
     auto& ae = acc.data.account();
-    ++ae.numSubEntries;
+    ae.numSubEntries += mult;
 }
 
 void
@@ -717,7 +725,8 @@ createSignerWithSponsorship(std::vector<Signer>::const_iterator const& signerIt,
                             LedgerEntry& sponsoringAcc,
                             LedgerEntry& sponsoredAcc)
 {
-    createSignerWithoutSponsorship(sponsoredAcc);
+    createSignerWithoutSponsorship(sponsoredAcc,
+                                   getSignerSubEntryCount(signerIt->key));
     establishSignerSponsorship(signerIt, sponsoringAcc, sponsoredAcc);
 }
 
@@ -726,7 +735,7 @@ removeSignerWithoutSponsorship(
     std::vector<Signer>::const_iterator const& signerIt, LedgerEntry& acc)
 {
     auto& ae = acc.data.account();
-    --ae.numSubEntries;
+    ae.numSubEntries -= getSignerSubEntryCount(signerIt->key);
     if (hasAccountEntryExtV2(ae))
     {
         size_t n = signerIt - ae.signers.begin();
@@ -875,11 +884,12 @@ createSignerWithPossibleSponsorship(
     }
     else
     {
-        res =
-            canCreateSignerWithoutSponsorship(header.current(), acc.current());
+        uint32_t mult = getSignerSubEntryCount(signerIt->key);
+        res = canCreateSignerWithoutSponsorship(header.current(), acc.current(),
+                                                mult);
         if (res == SponsorshipResult::SUCCESS)
         {
-            createSignerWithoutSponsorship(acc.current());
+            createSignerWithoutSponsorship(acc.current(), mult);
         }
     }
 
@@ -899,19 +909,29 @@ removeSignerWithPossibleSponsorship(
         auto const& extV2 = ae.ext.v1().ext.v2();
         sponsoringID = extV2.signerSponsoringIDs.at(n).get();
     }
+    uint32_t mult = getSignerSubEntryCount(signerIt->key);
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (signerIt->key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
+    {
+        ltx.erase(signerPublicKeyKey(ae.accountID,
+                                     signerIt->key.publicKeyHash().keyID));
+    }
+#endif
 
     if (sponsoringID)
     {
         auto sponsoringAcc = loadAccount(ltx, *sponsoringID);
 
-        canRemoveSignerWithSponsorship(header.current(),
-                                       sponsoringAcc.current(), acc.current());
+        canRemoveSignerWithSponsorship(
+            header.current(), sponsoringAcc.current(), acc.current(), mult);
         removeSignerWithSponsorship(signerIt, sponsoringAcc.current(),
                                     acc.current());
     }
     else
     {
-        canRemoveSignerWithoutSponsorship(header.current(), acc.current());
+        canRemoveSignerWithoutSponsorship(header.current(), acc.current(),
+                                          mult);
         removeSignerWithoutSponsorship(signerIt, acc.current());
     }
 }

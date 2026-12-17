@@ -266,7 +266,8 @@ FeeBumpTransactionFrame::checkSignature(SignatureChecker& signatureChecker,
     }
     signers.insert(signers.end(), acc.signers.begin(), acc.signers.end());
 
-    return signatureChecker.checkSignature(signers, neededWeight);
+    return signatureChecker.checkSignature(signers, neededWeight,
+                                           &acc.accountID);
 }
 
 bool
@@ -282,13 +283,15 @@ FeeBumpTransactionFrame::checkOperationSignatures(
 bool
 FeeBumpTransactionFrame::checkAllTransactionSignatures(
     SignatureChecker& signatureChecker, LedgerEntryWrapper const& feeSource,
-    uint32_t ledgerVersion) const
+    AbstractLedgerView const& ledgerView, uint32_t ledgerVersion) const
 {
     if (!feeSource)
     {
         return false;
     }
 
+    SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
+                                            mNetworkID);
     return checkSignature(
         signatureChecker, feeSource,
         feeSource.current().data.account().thresholds[THRESHOLD_LOW]);
@@ -422,10 +425,11 @@ FeeBumpTransactionFrame::commonValidPreSeqNum(
         return std::nullopt;
     }
 #endif
-#ifdef CAP_0092_ML_DSA_SIGNATURES
+#ifdef CAP_0091_KEYED_SIGNATURES
     if (mEnvelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2)
     {
         auto const& sigs = mEnvelope.feeBumpV2().signatures;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
         if (hasMlDsaSignature(sigs) &&
             protocolVersionIsBefore(header.current().ledgerVersion,
                                     ML_DSA_PROTOCOL_VERSION))
@@ -433,7 +437,8 @@ FeeBumpTransactionFrame::commonValidPreSeqNum(
             txResult.setError(txNOT_SUPPORTED);
             return std::nullopt;
         }
-        if (!mlDsaScopesAreValid(sigs, 0))
+#endif
+        if (!signatureScopesAreValid(sigs, 0))
         {
             txResult.setError(txMALFORMED);
             return std::nullopt;
@@ -519,15 +524,9 @@ FeeBumpTransactionFrame::commonValid(
         return res;
     }
 
-    bool sigsOk;
-    {
-        SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
-                                                mNetworkID);
-        sigsOk = checkAllTransactionSignatures(
-            signatureChecker, *feeSource,
-            ledgerView.getLedgerHeader().current().ledgerVersion);
-    }
-    if (!sigsOk)
+    if (!checkAllTransactionSignatures(
+            signatureChecker, *feeSource, ledgerView,
+            ledgerView.getLedgerHeader().current().ledgerVersion))
     {
         txResult.setError(txBAD_AUTH);
         return res;

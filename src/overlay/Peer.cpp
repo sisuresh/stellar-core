@@ -88,7 +88,7 @@ populateSignatureCache(AppConnector& app, TransactionFrameBaseConstPtr tx)
         // signature checking on cache hits during critical path signature
         // checking.
         signatureChecker.disableCacheMetricsTracking();
-        signatureChecker.skipScopedSignatures();
+        signatureChecker.skipMlDsaSignatures();
 
         // NOTE: Use getFeeSourceID so that this works for both TransactionFrame
         // and FeeBumpTransactionFrame
@@ -112,7 +112,7 @@ populateSignatureCache(AppConnector& app, TransactionFrameBaseConstPtr tx)
 
         // Check all transaction signatures
         tx->checkAllTransactionSignatures(
-            signatureChecker, sourceAccount,
+            signatureChecker, sourceAccount, overlayView,
             overlayView.getLedgerHeader().current().ledgerVersion);
 
         // Check all operation signatures.

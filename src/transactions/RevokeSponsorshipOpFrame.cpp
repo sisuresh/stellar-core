@@ -447,7 +447,7 @@ RevokeSponsorshipOpFrame::doCheckValid(uint32_t ledgerVersion,
         case CONFIG_SETTING:
         case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        case ML_DSA_KEY:
+        case SIGNER_PUBLIC_KEY:
 #endif
             innerResult(res).code(REVOKE_SPONSORSHIP_MALFORMED);
             return false;
@@ -455,6 +455,14 @@ RevokeSponsorshipOpFrame::doCheckValid(uint32_t ledgerVersion,
             throw std::runtime_error("unknown ledger key type");
         }
     }
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    else if (mRevokeSponsorshipOp.signer().signerKey.type() ==
+             SIGNER_KEY_TYPE_PUBLIC_KEY)
+    {
+        innerResult(res).code(REVOKE_SPONSORSHIP_MALFORMED);
+        return false;
+    }
+#endif
     return true;
 }
 

@@ -41,6 +41,18 @@ SetOptionsOpFrame::getThresholdLevel() const
     return ThresholdLevel::MEDIUM;
 }
 
+SignerKey
+SetOptionsOpFrame::storedSignerKey() const
+{
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (mSetOptions.signer->key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY)
+    {
+        return toSignerPublicKeyHash(mSetOptions.signer->key.publicKey());
+    }
+#endif
+    return mSetOptions.signer->key;
+}
+
 bool
 SetOptionsOpFrame::addOrChangeSigner(AbstractLedgerTxn& ltx,
                                      OperationResult& res) const
@@ -50,15 +62,25 @@ SetOptionsOpFrame::addOrChangeSigner(AbstractLedgerTxn& ltx,
 
     auto& account = sourceAccount.current().data.account();
     auto& signers = account.signers;
+    auto const key = storedSignerKey();
 
     // Change signer
-    auto findRes = findSignerByKey(signers.begin(), signers.end(),
-                                   mSetOptions.signer->key);
+    auto findRes = findSignerByKey(signers.begin(), signers.end(), key);
     if (findRes.second)
     {
         findRes.first->weight = mSetOptions.signer->weight;
         return true;
     }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    // A hash signer can only change an existing signer, since the key itself
+    // is needed to create its entry.
+    if (mSetOptions.signer->key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
+    {
+        innerResult(res).code(SET_OPTIONS_BAD_SIGNER);
+        return false;
+    }
+#endif
 
     // Add signer
     if (signers.size() == signers.max_size())
@@ -67,7 +89,8 @@ SetOptionsOpFrame::addOrChangeSigner(AbstractLedgerTxn& ltx,
         return false;
     }
 
-    auto it = signers.insert(findRes.first, *mSetOptions.signer);
+    auto it =
+        signers.insert(findRes.first, Signer{key, mSetOptions.signer->weight});
 
     if (hasAccountEntryExtV2(account))
     {
@@ -100,6 +123,19 @@ SetOptionsOpFrame::addOrChangeSigner(AbstractLedgerTxn& ltx,
         throw std::runtime_error(
             "Unexpected result from createSignerWithPossibleSponsorship");
     }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (mSetOptions.signer->key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY)
+    {
+        LedgerEntry le;
+        le.data.type(SIGNER_PUBLIC_KEY);
+        auto& spk = le.data.signerPublicKey();
+        spk.accountID = getSourceID();
+        spk.keyID = key.publicKeyHash().keyID;
+        spk.publicKey = mSetOptions.signer->key.publicKey();
+        ltx.create(le);
+    }
+#endif
     return true;
 }
 
@@ -111,8 +147,8 @@ SetOptionsOpFrame::deleteSigner(AbstractLedgerTxn& ltx,
     auto& account = sourceAccount.current().data.account();
     auto& signers = account.signers;
 
-    auto findRes = findSignerByKey(signers.begin(), signers.end(),
-                                   mSetOptions.signer->key);
+    auto findRes =
+        findSignerByKey(signers.begin(), signers.end(), storedSignerKey());
     if (findRes.second)
     {
         removeSignerWithPossibleSponsorship(ltx, header, findRes.first,
@@ -288,17 +324,29 @@ SetOptionsOpFrame::doCheckValid(uint32_t ledgerVersion,
     if (mSetOptions.signer)
     {
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        if (mSetOptions.signer->key.type() == SIGNER_KEY_TYPE_ML_DSA_65 &&
-            protocolVersionIsBefore(ledgerVersion, ML_DSA_PROTOCOL_VERSION))
+        auto const keyType = mSetOptions.signer->key.type();
+        if (keyType == SIGNER_KEY_TYPE_PUBLIC_KEY ||
+            keyType == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
         {
-            innerResult(res).code(SET_OPTIONS_BAD_SIGNER);
-            return false;
+            if (protocolVersionIsBefore(ledgerVersion,
+                                        ML_DSA_PROTOCOL_VERSION) ||
+                (keyType == SIGNER_KEY_TYPE_PUBLIC_KEY &&
+                 !isSignerPublicKeyValid(mSetOptions.signer->key.publicKey())))
+            {
+                innerResult(res).code(SET_OPTIONS_BAD_SIGNER);
+                return false;
+            }
         }
+        // A full key has no strkey form, so canConvert would throw on it.
+        auto isPublicKey =
+            keyType != SIGNER_KEY_TYPE_PUBLIC_KEY &&
+            KeyUtils::canConvert<PublicKey>(mSetOptions.signer->key);
+#else
+        auto isPublicKey =
+            KeyUtils::canConvert<PublicKey>(mSetOptions.signer->key);
 #endif
         auto isSelf = mSetOptions.signer->key ==
                       KeyUtils::convertKey<SignerKey>(getSourceID());
-        auto isPublicKey =
-            KeyUtils::canConvert<PublicKey>(mSetOptions.signer->key);
         if (isSelf ||
             (!isPublicKey &&
              protocolVersionIsBefore(ledgerVersion, ProtocolVersion::V_3)))

@@ -131,9 +131,13 @@ generateLedgerEntryWithSameKey(LedgerEntry const& leBase)
             le.data.ttl().keyHash = leBase.data.ttl().keyHash;
             break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        case ML_DSA_KEY:
-            le.data.mlDsaKey() = LedgerTestUtils::generateValidMlDsaKeyEntry();
-            le.data.mlDsaKey().keyID = leBase.data.mlDsaKey().keyID;
+        case SIGNER_PUBLIC_KEY:
+            le.data.signerPublicKey() =
+                LedgerTestUtils::generateValidSignerPublicKeyEntry();
+            le.data.signerPublicKey().accountID =
+                leBase.data.signerPublicKey().accountID;
+            le.data.signerPublicKey().keyID =
+                leBase.data.signerPublicKey().keyID;
             break;
 #endif
         }

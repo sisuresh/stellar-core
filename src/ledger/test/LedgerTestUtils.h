@@ -38,7 +38,7 @@ void makeValid(ContractDataEntry& cde);
 void makeValid(ContractCodeEntry& cce);
 void makeValid(TTLEntry& ee);
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-void makeValid(MlDsaKeyEntry& mk);
+void makeValid(SignerPublicKeyEntry& mk);
 #endif
 void makeValid(LedgerHeaderHistoryEntry& lh,
                LedgerHeaderHistoryEntry firstLedger,
@@ -124,7 +124,7 @@ TTLEntry generateValidTTLEntry(size_t b = 3);
 std::vector<TTLEntry> generateValidTTLEntries(size_t n);
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-MlDsaKeyEntry generateValidMlDsaKeyEntry(size_t b = 3);
+SignerPublicKeyEntry generateValidSignerPublicKeyEntry(size_t b = 3);
 #endif
 
 std::vector<LedgerHeaderHistoryEntry> generateLedgerHeadersForCheckpoint(

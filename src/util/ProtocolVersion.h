@@ -101,8 +101,8 @@ constexpr ProtocolVersion MS_CLOSE_TIME_PROTOCOL_VERSION =
 constexpr ProtocolVersion TX_SIGNATURE_V2_PROTOCOL_VERSION =
     ProtocolVersion::V_31;
 
-// Starting from this protocol, ML-DSA-65 account signers, ML-DSA transaction
-// signatures and REGISTER_ML_DSA_KEY are supported.
+// Starting from this protocol, ML-DSA account signers (added through
+// SetOptions) and ML-DSA transaction signatures are supported.
 constexpr ProtocolVersion ML_DSA_PROTOCOL_VERSION = ProtocolVersion::V_31;
 
 // Starting from this protocol, a parallel Soroban phase without execution

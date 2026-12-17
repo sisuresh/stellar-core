@@ -131,6 +131,7 @@ class TransactionFrameBase
     virtual bool
     checkAllTransactionSignatures(SignatureChecker& signatureChecker,
                                   LedgerEntryWrapper const& sourceAccount,
+                                  AbstractLedgerView const& ledgerView,
                                   uint32_t ledgerVersion) const = 0;
 
 #ifdef BUILD_TESTS

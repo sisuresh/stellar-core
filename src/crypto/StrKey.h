@@ -27,7 +27,7 @@ enum StrKeyVersionByte : uint8_t
     STRKEY_CONTRACT = 2,                // 'C'
     STRKEY_MUXED_CONTRACT = 22,         // 'W'
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    STRKEY_ML_DSA_65 = 17, // 'R'
+    STRKEY_SIGNER_PUBLIC_KEY_HASH = 17, // 'R'
 #endif
 };
 

@@ -8,6 +8,7 @@
 #include "ledger/LedgerHashUtils.h"
 #include "ledger/NetworkConfig.h"
 #include "main/Config.h"
+#include "transactions/TransactionUtils.h"
 #include "util/GlobalChecks.h"
 #include "util/Logging.h"
 #include "util/Math.h"
@@ -156,7 +157,7 @@ randomlyModifyEntry(LedgerEntry& e)
         e.data.ttl().liveUntilLedgerSeq = autocheck::generator<uint32_t>{}();
         break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
         break;
 #endif
     }
@@ -177,6 +178,17 @@ makeValid(AccountEntry& a)
         *a.inflationDest = PubKeyUtils::pseudoRandomForTesting();
     }
 
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    // These signers need a matching SIGNER_PUBLIC_KEY entry.
+    a.signers.erase(
+        std::remove_if(a.signers.begin(), a.signers.end(),
+                       [](Signer const& s) {
+                           return s.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY ||
+                                  s.key.type() ==
+                                      SIGNER_KEY_TYPE_PUBLIC_KEY_HASH;
+                       }),
+        a.signers.end());
+#endif
     std::sort(
         a.signers.begin(), a.signers.end(),
         [](Signer const& lhs, Signer const& rhs) { return lhs.key < rhs.key; });
@@ -449,9 +461,10 @@ makeValid(TTLEntry& cce)
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
 void
-makeValid(MlDsaKeyEntry& mk)
+makeValid(SignerPublicKeyEntry& spk)
 {
-    mk.keyID = sha256(mk.publicKey);
+    spk.publicKey.mlDsa65().resize(ML_DSA_65_PUBLIC_KEY_BYTES);
+    spk.keyID = getSignerPublicKeyID(spk.publicKey);
 }
 #endif
 
@@ -572,8 +585,8 @@ static auto validLedgerEntryGenerator = autocheck::map(
             makeValid(led.ttl());
             break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        case ML_DSA_KEY:
-            makeValid(led.mlDsaKey());
+        case SIGNER_PUBLIC_KEY:
+            makeValid(led.signerPublicKey());
             break;
 #endif
         }
@@ -657,12 +670,12 @@ static auto validTTLEntryGenerator = autocheck::map(
     autocheck::generator<TTLEntry>());
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-static auto validMlDsaKeyEntryGenerator = autocheck::map(
-    [](MlDsaKeyEntry&& mk, size_t s) {
+static auto validSignerPublicKeyEntryGenerator = autocheck::map(
+    [](SignerPublicKeyEntry&& mk, size_t s) {
         makeValid(mk);
         return std::move(mk);
     },
-    autocheck::generator<MlDsaKeyEntry>());
+    autocheck::generator<SignerPublicKeyEntry>());
 #endif
 
 LedgerEntry
@@ -770,7 +783,7 @@ generateUniqueValidSorobanLedgerEntryKeys(size_t n)
         {OFFER, DATA, CLAIMABLE_BALANCE, LIQUIDITY_POOL, CONFIG_SETTING, TTL
 #ifdef CAP_0092_ML_DSA_SIGNATURES
          ,
-         ML_DSA_KEY
+         SIGNER_PUBLIC_KEY
 #endif
         },
         n);
@@ -1097,10 +1110,10 @@ generateValidTTLEntries(size_t n)
 }
 
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-MlDsaKeyEntry
-generateValidMlDsaKeyEntry(size_t b)
+SignerPublicKeyEntry
+generateValidSignerPublicKeyEntry(size_t b)
 {
-    return validMlDsaKeyEntryGenerator(b);
+    return validSignerPublicKeyEntryGenerator(b);
 }
 #endif
 

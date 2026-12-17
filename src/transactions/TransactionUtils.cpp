@@ -207,15 +207,7 @@ accountKey(AccountID const& accountID)
     return key;
 }
 
-#ifdef CAP_0092_ML_DSA_SIGNATURES
-LedgerKey
-mlDsaKeyKey(Hash const& keyID)
-{
-    LedgerKey key(ML_DSA_KEY);
-    key.mlDsaKey().keyID = keyID;
-    return key;
-}
-
+#ifdef CAP_0091_KEYED_SIGNATURES
 Hash
 scopedTxSignatureHash(Hash const& networkID, Hash const& txHash,
                       SignatureScope const& scope)
@@ -233,6 +225,93 @@ isScopeBitSet(SignatureScope const& scope, uint32_t bit)
     return bit < scope.size() * 8 && ((scope[bit / 8] >> (bit % 8)) & 1) != 0;
 }
 
+static bool
+isScopeValid(SignatureScope const& scope, uint32_t maxCheck)
+{
+    bool any = false;
+    for (uint32_t bit = 0; bit < scope.size() * 8; ++bit)
+    {
+        if (isScopeBitSet(scope, bit))
+        {
+            if (bit > maxCheck)
+            {
+                return false;
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
+bool
+signatureScopesAreValid(xdr::xvector<TransactionSignature, 20> const& sigs,
+                        uint32_t maxCheck)
+{
+    for (auto const& sig : sigs)
+    {
+        switch (sig.type())
+        {
+        case TX_SIGNATURE_LEGACY:
+            break;
+        case TX_SIGNATURE_ED25519:
+            if (!isScopeValid(sig.ed25519().scope, maxCheck))
+            {
+                return false;
+            }
+            break;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        case TX_SIGNATURE_ML_DSA_65:
+            if (!isScopeValid(sig.mlDsa65().scope, maxCheck))
+            {
+                return false;
+            }
+            break;
+#endif
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+LedgerKey
+signerPublicKeyKey(AccountID const& accountID, Hash const& keyID)
+{
+    LedgerKey key(SIGNER_PUBLIC_KEY);
+    key.signerPublicKey().accountID = accountID;
+    key.signerPublicKey().keyID = keyID;
+    return key;
+}
+
+Hash
+getSignerPublicKeyID(SignerPublicKey const& key)
+{
+    return xdrSha256(key);
+}
+
+bool
+isSignerPublicKeyValid(SignerPublicKey const& key)
+{
+    switch (key.type())
+    {
+    case SIGNER_PUBLIC_KEY_ML_DSA_65:
+        return key.mlDsa65().size() == ML_DSA_65_PUBLIC_KEY_BYTES;
+    default:
+        return false;
+    }
+}
+
+SignerKey
+toSignerPublicKeyHash(SignerPublicKey const& key)
+{
+    SignerKey res(SIGNER_KEY_TYPE_PUBLIC_KEY_HASH);
+    res.publicKeyHash().type = key.type();
+    res.publicKeyHash().keyID = getSignerPublicKeyID(key);
+    return res;
+}
+
 bool
 hasMlDsaSignature(xdr::xvector<TransactionSignature, 20> const& sigs)
 {
@@ -240,38 +319,36 @@ hasMlDsaSignature(xdr::xvector<TransactionSignature, 20> const& sigs)
         return sig.type() == TX_SIGNATURE_ML_DSA_65;
     });
 }
+#endif
 
-bool
-mlDsaScopesAreValid(xdr::xvector<TransactionSignature, 20> const& sigs,
-                    uint32_t maxCheck)
+uint32_t
+getSignerSubEntryCount(SignerKey const& key)
 {
-    for (auto const& sig : sigs)
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    if (key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
     {
-        if (sig.type() != TX_SIGNATURE_ML_DSA_65)
+        switch (key.publicKeyHash().type)
         {
-            continue;
-        }
-        auto const& scope = sig.mlDsa65().scope;
-        bool any = false;
-        for (uint32_t bit = 0; bit < scope.size() * 8; ++bit)
-        {
-            if (isScopeBitSet(scope, bit))
-            {
-                if (bit > maxCheck)
-                {
-                    return false;
-                }
-                any = true;
-            }
-        }
-        if (!any)
-        {
-            return false;
+        case SIGNER_PUBLIC_KEY_ML_DSA_65:
+            return 10;
+        default:
+            throw std::runtime_error("unknown signer public key type");
         }
     }
-    return true;
-}
 #endif
+    return 1;
+}
+
+uint32_t
+getSignersSubEntryCount(decltype(AccountEntry::signers) const& signers)
+{
+    uint32_t res = 0;
+    for (auto const& s : signers)
+    {
+        res += getSignerSubEntryCount(s.key);
+    }
+    return res;
+}
 
 LedgerKey
 trustlineKey(AccountID const& accountID, Asset const& asset)
@@ -2241,7 +2318,7 @@ getAssetBalance(LedgerEntry const& le, Asset const& asset,
     case TTL:
         break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
         break;
 #endif
     }

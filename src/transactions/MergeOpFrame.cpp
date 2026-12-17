@@ -217,7 +217,8 @@ MergeOpFrame::doApplyFromV16(AbstractLedgerTxn& ltx, OperationResult& res,
         return sourceAccountEntry.current().data.account();
     };
 
-    if (sourceAccount().numSubEntries != sourceAccount().signers.size())
+    if (sourceAccount().numSubEntries !=
+        getSignersSubEntryCount(sourceAccount().signers))
     {
         innerResult(res).code(ACCOUNT_MERGE_HAS_SUB_ENTRIES);
         return false;

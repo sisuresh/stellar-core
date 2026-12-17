@@ -1656,7 +1656,7 @@ dependencies = [
 [[package]]
 name = "soroban-builtin-sdk-macros"
 version = "31.0.0"
-source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=67c919fdc5bc8523759948e8606069e025b46eee#67c919fdc5bc8523759948e8606069e025b46eee"
+source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=f72411514a79e744cbfa17612f28f17b800ee26a#f72411514a79e744cbfa17612f28f17b800ee26a"
 dependencies = [
  "itertools 0.13.0",
  "proc-macro2",
@@ -1828,7 +1828,7 @@ dependencies = [
 [[package]]
 name = "soroban-env-common"
 version = "31.0.0"
-source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=67c919fdc5bc8523759948e8606069e025b46eee#67c919fdc5bc8523759948e8606069e025b46eee"
+source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=f72411514a79e744cbfa17612f28f17b800ee26a#f72411514a79e744cbfa17612f28f17b800ee26a"
 dependencies = [
  "crate-git-revision 0.0.9",
  "ethnum",
@@ -1837,7 +1837,7 @@ dependencies = [
  "soroban-env-macros 31.0.0",
  "soroban-wasmi 29.0.0",
  "static_assertions",
- "stellar-xdr 30.0.0 (git+https://github.com/sisuresh/rs-stellar-xdr?rev=ba01346d928b13cfe551cc406519e5f5c064bf8e)",
+ "stellar-xdr 30.0.0 (git+https://github.com/sisuresh/rs-stellar-xdr?rev=e9055dd22785fd0d29ec63a40ca5da0a74b87ab5)",
  "wasmparser",
 ]
 
@@ -2197,7 +2197,7 @@ dependencies = [
 [[package]]
 name = "soroban-env-host"
 version = "31.0.0"
-source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=67c919fdc5bc8523759948e8606069e025b46eee#67c919fdc5bc8523759948e8606069e025b46eee"
+source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=f72411514a79e744cbfa17612f28f17b800ee26a#f72411514a79e744cbfa17612f28f17b800ee26a"
 dependencies = [
  "ark-bls12-381 0.5.0",
  "ark-bn254 0.5.0",
@@ -2374,14 +2374,14 @@ dependencies = [
 [[package]]
 name = "soroban-env-macros"
 version = "31.0.0"
-source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=67c919fdc5bc8523759948e8606069e025b46eee#67c919fdc5bc8523759948e8606069e025b46eee"
+source = "git+https://github.com/sisuresh/rs-stellar-contract-env?rev=f72411514a79e744cbfa17612f28f17b800ee26a#f72411514a79e744cbfa17612f28f17b800ee26a"
 dependencies = [
  "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "serde",
  "serde_json",
- "stellar-xdr 30.0.0 (git+https://github.com/sisuresh/rs-stellar-xdr?rev=ba01346d928b13cfe551cc406519e5f5c064bf8e)",
+ "stellar-xdr 30.0.0 (git+https://github.com/sisuresh/rs-stellar-xdr?rev=e9055dd22785fd0d29ec63a40ca5da0a74b87ab5)",
  "syn 2.0.39",
 ]
 
@@ -2761,7 +2761,7 @@ dependencies = [
 [[package]]
 name = "stellar-xdr"
 version = "30.0.0"
-source = "git+https://github.com/sisuresh/rs-stellar-xdr?rev=ba01346d928b13cfe551cc406519e5f5c064bf8e#ba01346d928b13cfe551cc406519e5f5c064bf8e"
+source = "git+https://github.com/sisuresh/rs-stellar-xdr?rev=e9055dd22785fd0d29ec63a40ca5da0a74b87ab5#e9055dd22785fd0d29ec63a40ca5da0a74b87ab5"
 dependencies = [
  "base64 0.22.1",
  "crate-git-revision 0.0.9",

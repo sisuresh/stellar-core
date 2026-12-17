@@ -261,7 +261,7 @@ computeMultiplier(LedgerEntry const& le)
     case CONTRACT_CODE:
     case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
     default:
         throw std::runtime_error("Unexpected LedgerEntry type");

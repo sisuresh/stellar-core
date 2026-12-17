@@ -523,25 +523,26 @@ TEST_CASE("key string roundtrip", "[crypto]")
         }
     }
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    SECTION("SIGNER_KEY_TYPE_ML_DSA_65")
+    SECTION("SIGNER_KEY_TYPE_PUBLIC_KEY_HASH")
     {
-        signer.type(SIGNER_KEY_TYPE_ML_DSA_65);
-        signer.mlDsa65() = rand256;
+        signer.type(SIGNER_KEY_TYPE_PUBLIC_KEY_HASH);
+        signer.publicKeyHash().type = SIGNER_PUBLIC_KEY_ML_DSA_65;
+        signer.publicKeyHash().keyID = rand256;
         REQUIRE(KeyUtils::fromStrKey<SignerKey>(KeyUtils::toStrKey(signer)) ==
                 signer);
 
-        for (uint8_t i = 0; i < 32; ++i)
-        {
-            signer.mlDsa65()[i] = i;
-        }
-        REQUIRE(KeyUtils::toStrKey(signer) ==
-                "RAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7GJ2");
-
-        // Same vector as rs-stellar-xdr's str.rs.
-        signer.mlDsa65() = hexToBin256(
+        // rs-stellar-xdr's str.rs vector, plus the base32 padding core emits.
+        signer.publicKeyHash().keyID = hexToBin256(
             "3f0c34bf93ad0d9971d04ccc90f705511c838aad9734a4a2fb0d7a03fc7fe89a");
-        REQUIRE(KeyUtils::toStrKey(signer) ==
-                "RA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJV5WU");
+        REQUIRE(
+            KeyUtils::toStrKey(signer) ==
+            "RAAAAAAAH4GDJP4TVUGZS4OQJTGJB5YFKEOIHCVNS42KJIX3BV5AH7D75CNHEFA=");
+    }
+    SECTION("SIGNER_KEY_TYPE_PUBLIC_KEY has no strkey")
+    {
+        signer.type(SIGNER_KEY_TYPE_PUBLIC_KEY);
+        signer.publicKey().mlDsa65().resize(1952);
+        REQUIRE_THROWS(KeyUtils::toStrKey(signer));
     }
 #endif
     SECTION("public key")

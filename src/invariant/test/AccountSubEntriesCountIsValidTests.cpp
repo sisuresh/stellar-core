@@ -64,7 +64,7 @@ generateRandomSubEntry(LedgerEntry const& acc)
              le.data.type() == CONTRACT_DATA ||
              le.data.type() == CONTRACT_CODE || le.data.type() == TTL
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-             || le.data.type() == ML_DSA_KEY
+             || le.data.type() == SIGNER_PUBLIC_KEY
 #endif
     );
     le.lastModifiedLedgerSeq = acc.lastModifiedLedgerSeq;
@@ -102,7 +102,7 @@ generateRandomSubEntry(LedgerEntry const& acc)
     case CONTRACT_CODE:
     case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
     default:
         abort();
@@ -129,7 +129,7 @@ generateRandomModifiedSubEntry(LedgerEntry const& acc, LedgerEntry const& se)
     case CONTRACT_CODE:
     case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         break;
     case OFFER:
@@ -150,6 +150,14 @@ generateRandomModifiedSubEntry(LedgerEntry const& acc, LedgerEntry const& se)
 
 static auto validSignerGenerator = autocheck::map(
     [](Signer&& signer, size_t s) {
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+        // These signers need a matching SIGNER_PUBLIC_KEY entry.
+        while (signer.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY ||
+               signer.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
+        {
+            signer = autocheck::generator<Signer>()(s);
+        }
+#endif
         signer.weight = signer.weight & UINT8_MAX;
         if (signer.weight == 0)
         {
@@ -364,3 +372,70 @@ TEST_CASE("Create account then add signers and subentries",
         }
     }
 }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+TEST_CASE("Signer public key entries match signers",
+          "[invariant][accountsubentriescount][mldsa]")
+{
+    Config cfg = getTestConfig(0, Config::TESTDB_IN_MEMORY);
+    cfg.INVARIANT_CHECKS = {"AccountSubEntriesCountIsValid"};
+    VirtualClock clock;
+    Application::pointer app = createTestApplication(clock, cfg);
+
+    auto acc = generateRandomAccountWithNoSubEntries(2);
+    REQUIRE(store(*app, makeUpdateList({acc}, nullptr)));
+    auto const& accountID = acc.data.account().accountID;
+
+    LedgerEntry keyEntry;
+    keyEntry.lastModifiedLedgerSeq = 2;
+    keyEntry.data.type(SIGNER_PUBLIC_KEY);
+    keyEntry.data.signerPublicKey() =
+        LedgerTestUtils::generateValidSignerPublicKeyEntry(5);
+    keyEntry.data.signerPublicKey().accountID = accountID;
+    auto const& spk = keyEntry.data.signerPublicKey();
+
+    auto withSigner = [&](SignerKey const& key, uint32_t numSubEntries) {
+        auto res = acc;
+        auto& ae = res.data.account();
+        ae.signers.push_back(Signer{key, 1});
+        ae.numSubEntries = numSubEntries;
+        if (hasAccountEntryExtV2(ae))
+        {
+            ae.ext.v1().ext.v2().signerSponsoringIDs.resize(1);
+        }
+        return res;
+    };
+    auto const hashKey = toSignerPublicKeyHash(spk.publicKey);
+    // The account change plus the creation of `entry`.
+    auto updates = [&](LedgerEntry const& newAcc, LedgerEntry const& entry) {
+        auto res = makeUpdateList({newAcc}, {acc});
+        auto created = makeUpdateList({entry}, nullptr);
+        res.insert(res.end(), created.begin(), created.end());
+        return res;
+    };
+
+    SECTION("signer with its entry and 10 subentries")
+    {
+        REQUIRE(store(*app, updates(withSigner(hashKey, 10), keyEntry)));
+    }
+    SECTION("signer counted as 1 subentry")
+    {
+        REQUIRE(!store(*app, updates(withSigner(hashKey, 1), keyEntry)));
+    }
+    SECTION("signer without an entry")
+    {
+        REQUIRE(!store(*app, makeUpdateList({withSigner(hashKey, 10)}, {acc})));
+    }
+    SECTION("entry without a signer")
+    {
+        REQUIRE(!store(*app, makeUpdateList({keyEntry}, nullptr)));
+    }
+    SECTION("entry of another account")
+    {
+        auto other = keyEntry;
+        other.data.signerPublicKey().accountID =
+            PubKeyUtils::pseudoRandomForTesting();
+        REQUIRE(!store(*app, updates(withSigner(hashKey, 10), other)));
+    }
+}
+#endif

@@ -159,9 +159,9 @@ TEST_CASE_VERSIONS("merging bucket entries", "[bucket]")
                         LedgerTestUtils::generateValidTTLEntry(10);
                     break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-                case ML_DSA_KEY:
-                    liveEntry.data.mlDsaKey() =
-                        LedgerTestUtils::generateValidMlDsaKeyEntry(10);
+                case SIGNER_PUBLIC_KEY:
+                    liveEntry.data.signerPublicKey() =
+                        LedgerTestUtils::generateValidSignerPublicKeyEntry(10);
                     break;
 #endif
                 default:

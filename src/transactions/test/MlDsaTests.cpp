@@ -20,6 +20,7 @@
 #include "test/test.h"
 #include "transactions/SignatureChecker.h"
 #include "transactions/SignatureUtils.h"
+#include "transactions/SponsorshipUtils.h"
 #include "transactions/TransactionFrameBase.h"
 #include "transactions/TransactionMeta.h"
 #include "transactions/TransactionUtils.h"
@@ -34,7 +35,7 @@ namespace
 struct MlDsaTestKey
 {
     std::array<uint8_t, 32> seed;
-    xdr::opaque_array<1952> publicKey;
+    SignerPublicKey publicKey;
     Hash keyID;
 };
 
@@ -46,9 +47,11 @@ makeKey(uint8_t seedBase)
     {
         key.seed[i] = static_cast<uint8_t>(seedBase + i);
     }
+    key.publicKey.type(SIGNER_PUBLIC_KEY_ML_DSA_65);
+    key.publicKey.mlDsa65().resize(ML_DSA_65_PUBLIC_KEY_BYTES);
     rust_bridge::ml_dsa_65_public_key_from_seed(key.seed.data(),
-                                                key.publicKey.data());
-    key.keyID = sha256(key.publicKey);
+                                                key.publicKey.mlDsa65().data());
+    key.keyID = getSignerPublicKeyID(key.publicKey);
     return key;
 }
 
@@ -78,11 +81,13 @@ mlDsaSig(MlDsaTestKey const& key, Hash const& networkID, Hash const& txHash,
 }
 
 TransactionSignature
-keyedSig(SecretKey const& sk, Hash const& hash)
+keyedSig(SecretKey const& sk, Hash const& networkID, Hash const& hash,
+         SignatureScope const& scope)
 {
     TransactionSignature sig(TX_SIGNATURE_ED25519);
     sig.ed25519().ed25519 = sk.getPublicKey().ed25519();
-    auto raw = sk.sign(hash);
+    sig.ed25519().scope = scope;
+    auto raw = sk.sign(scopedTxSignatureHash(networkID, hash, scope));
     std::copy(raw.begin(), raw.end(), sig.ed25519().signature.begin());
     return sig;
 }
@@ -95,27 +100,24 @@ legacySig(SecretKey const& sk, Hash const& hash)
     return sig;
 }
 
-Operation
-registerKeyOp(MlDsaTestKey const& key)
+Signer
+fullKeySigner(MlDsaTestKey const& key, uint32_t weight = 1)
 {
-    Operation op;
-    op.body.type(REGISTER_ML_DSA_KEY);
-    op.body.registerMlDsaKeyOp().publicKey = key.publicKey;
-    return op;
+    SignerKey sk(SIGNER_KEY_TYPE_PUBLIC_KEY);
+    sk.publicKey() = key.publicKey;
+    return Signer{sk, weight};
 }
 
 SignerKey
-mlDsaSignerKey(MlDsaTestKey const& key)
+hashSignerKey(MlDsaTestKey const& key)
 {
-    SignerKey sk(SIGNER_KEY_TYPE_ML_DSA_65);
-    sk.mlDsa65() = key.keyID;
-    return sk;
+    return toSignerPublicKeyHash(key.publicKey);
 }
 
 Signer
-mlDsaSigner(MlDsaTestKey const& key, uint32_t weight = 1)
+hashSigner(MlDsaTestKey const& key, uint32_t weight = 1)
 {
-    return Signer{mlDsaSignerKey(key), weight};
+    return Signer{hashSignerKey(key), weight};
 }
 
 TransactionTestFramePtr
@@ -229,6 +231,18 @@ opCode(TransactionResult const& res, size_t i)
     return res.result.results().at(i).code();
 }
 
+SetOptionsResultCode
+setOptionsCode(TransactionResult const& res)
+{
+    return res.result.results().at(0).tr().setOptionsResult().code();
+}
+
+RevokeSponsorshipResultCode
+revokeCode(TransactionResult const& res, size_t i)
+{
+    return res.result.results().at(i).tr().revokeSponsorshipResult().code();
+}
+
 void
 applyOk(Application& app, TransactionTestFramePtr const& tx)
 {
@@ -237,10 +251,47 @@ applyOk(Application& app, TransactionTestFramePtr const& tx)
 }
 
 bool
-keyEntryExists(Application& app, Hash const& keyID)
+keyEntryExists(Application& app, AccountID const& accountID, Hash const& keyID)
 {
-    return static_cast<bool>(
-        app.getLedgerManager().getLCLView()->load(mlDsaKeyKey(keyID)));
+    return static_cast<bool>(app.getLedgerManager().getLCLView()->load(
+        signerPublicKeyKey(accountID, keyID)));
+}
+
+std::pair<uint32_t, uint32_t>
+sponsorCounts(Application& app, TestAccount& acc)
+{
+    LedgerTxn ltx(app.getLedgerTxnRoot());
+    auto e = stellar::loadAccount(ltx, acc.getPublicKey());
+    REQUIRE(e);
+    return {getNumSponsoring(e.current()), getNumSponsored(e.current())};
+}
+
+std::optional<AccountID>
+signerSponsor(Application& app, TestAccount& acc, SignerKey const& key)
+{
+    LedgerTxn ltx(app.getLedgerTxnRoot());
+    auto e = stellar::loadAccount(ltx, acc.getPublicKey());
+    auto const& ae = e.current().data.account();
+    auto findRes = findSignerByKey(ae.signers.begin(), ae.signers.end(), key);
+    REQUIRE(findRes.second);
+    if (!hasAccountEntryExtV2(ae))
+    {
+        return std::nullopt;
+    }
+    auto const& id = ae.ext.v1().ext.v2().signerSponsoringIDs.at(
+        findRes.first - ae.signers.begin());
+    return id ? std::make_optional(*id) : std::nullopt;
+}
+
+std::optional<uint32_t>
+signerWeight(Application& app, TestAccount& acc, SignerKey const& key)
+{
+    LedgerTxn ltx(app.getLedgerTxnRoot());
+    auto e = stellar::loadAccount(ltx, acc.getPublicKey());
+    auto const& ae = e.current().data.account();
+    auto findRes = findSignerByKey(ae.signers.begin(), ae.signers.end(), key);
+    return findRes.second ? std::make_optional(findRes.first->weight)
+                          : std::nullopt;
 }
 } // namespace
 
@@ -283,23 +334,34 @@ TEST_CASE("ML-DSA scoped signature preimage", "[tx][mldsa]")
 TEST_CASE("ML-DSA-65 key and verification", "[tx][mldsa]")
 {
     auto key = makeKey(0);
+    REQUIRE(key.publicKey.mlDsa65().size() == 1952);
+    // keyID = SHA-256 of the XDR of the SignerPublicKey: type, length, key.
+    std::vector<uint8_t> preimage{0, 0, 0, 0, 0, 0, 0x07, 0xa0};
+    preimage.insert(preimage.end(), key.publicKey.mlDsa65().begin(),
+                    key.publicKey.mlDsa65().end());
+    REQUIRE(key.keyID == sha256(preimage));
     // Seed 00 01 .. 1f.
     REQUIRE(binToHex(key.keyID) ==
-            "d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9");
+            "1e6448a0cbf3738756b3b7b8ff9fd16f0606e5c9aed997db7a59ef308c002da1");
+    auto hashKey = hashSignerKey(key);
+    REQUIRE(hashKey.publicKeyHash().type == SIGNER_PUBLIC_KEY_ML_DSA_65);
+    REQUIRE(hashKey.publicKeyHash().keyID == key.keyID);
 
     Hash msg = sha256("message");
     TransactionSignature sig = mlDsaSig(key, msg, msg, scopeOf({0}));
     auto signedMsg = scopedTxSignatureHash(msg, msg, scopeOf({0}));
     auto const& s = sig.mlDsa65().signature;
     REQUIRE(rust_bridge::verify_ml_dsa_65_signature(
-        key.publicKey.data(), s.data(), signedMsg.data(), signedMsg.size()));
+        key.publicKey.mlDsa65().data(), s.data(), signedMsg.data(),
+        signedMsg.size()));
 
     auto bad = s;
     bad[100] ^= 1;
     REQUIRE(!rust_bridge::verify_ml_dsa_65_signature(
-        key.publicKey.data(), bad.data(), signedMsg.data(), signedMsg.size()));
+        key.publicKey.mlDsa65().data(), bad.data(), signedMsg.data(),
+        signedMsg.size()));
     REQUIRE(!rust_bridge::verify_ml_dsa_65_signature(
-        makeKey(1).publicKey.data(), s.data(), signedMsg.data(),
+        makeKey(1).publicKey.mlDsa65().data(), s.data(), signedMsg.data(),
         signedMsg.size()));
 }
 
@@ -311,30 +373,26 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
     auto app = createTestApplication(clock, cfg);
     auto root = app->getRoot();
     auto const& networkID = app->getNetworkID();
-    int64_t const amount = app->getLedgerManager().getLastReserve() * 100;
+    auto& lm = app->getLedgerManager();
+    int64_t const reserve = lm.getLastReserve();
+    int64_t const fee = lm.getLastTxFee();
+    int64_t const amount = reserve * 100;
     auto key = makeKey(0);
 
     auto const mlDsaVersion = static_cast<uint32_t>(ML_DSA_PROTOCOL_VERSION);
     for_versions(mlDsaVersion - 1, mlDsaVersion - 1, *app, [&] {
         auto a1 = root->create("a1", amount);
 
-        SECTION("register op is not supported")
+        SECTION("ML-DSA signers are rejected")
         {
-            auto tx = root->tx({registerKeyOp(key)});
-            REQUIRE(validationCode(*app, tx) != txSUCCESS);
-            auto res = directApplyResult(*app, tx);
-            REQUIRE(res.result.code() == txFAILED);
-            REQUIRE(opCode(res, 0) == opNOT_SUPPORTED);
-            REQUIRE(!keyEntryExists(*app, key.keyID));
-        }
-        SECTION("ML-DSA signer is rejected")
-        {
-            auto tx = a1.tx({setOptions(setSigner(mlDsaSigner(key)))});
-            REQUIRE(validationCode(*app, tx) != txSUCCESS);
-            auto res = directApplyResult(*app, tx);
-            REQUIRE(res.result.code() == txFAILED);
-            REQUIRE(res.result.results()[0].tr().setOptionsResult().code() ==
-                    SET_OPTIONS_BAD_SIGNER);
+            for (auto const& signer : {fullKeySigner(key), hashSigner(key)})
+            {
+                auto tx = a1.tx({setOptions(setSigner(signer))});
+                REQUIRE(validationCode(*app, tx) != txSUCCESS);
+                auto res = directApplyResult(*app, tx);
+                REQUIRE(res.result.code() == txFAILED);
+                REQUIRE(setOptionsCode(res) == SET_OPTIONS_BAD_SIGNER);
+            }
         }
         SECTION("ML-DSA signature is not supported")
         {
@@ -351,81 +409,293 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
     for_versions_from(mlDsaVersion, *app, [&] {
         auto a1 = root->create("a1", amount);
         auto a2 = root->create("a2", amount);
+        auto const a1ID = a1.getPublicKey();
+        auto const a2ID = a2.getPublicKey();
 
-        auto registerKey = [&](MlDsaTestKey const& k) {
-            applyOk(*app, root->tx({registerKeyOp(k)}));
-            REQUIRE(keyEntryExists(*app, k.keyID));
-        };
         // Makes `k` the only signer of `acc`.
         auto makeMlDsaOnly = [&](TestAccount& acc, MlDsaTestKey const& k) {
-            acc.setOptions(setSigner(mlDsaSigner(k)) | setMasterWeight(0));
+            acc.setOptions(setSigner(fullKeySigner(k)) | setMasterWeight(0));
         };
 
-        SECTION("register key")
+        SECTION("add by full key")
         {
-            auto subEntries = root->getNumSubEntries();
-            auto balance = root->getBalance();
-            auto res = applyResult(*app, root->tx({registerKeyOp(key)}));
-            REQUIRE(res.result.code() == txSUCCESS);
-            REQUIRE(root->getBalance() == balance - res.feeCharged);
-            REQUIRE(root->getNumSubEntries() == subEntries);
+            auto subEntries = a1.getNumSubEntries();
+            a1.setOptions(setSigner(fullKeySigner(key, 3)));
+            REQUIRE(a1.getNumSubEntries() == subEntries + 10);
+            REQUIRE(signerWeight(*app, a1, hashSignerKey(key)) == 3u);
             {
-                auto entry = app->getLedgerManager().getLCLView()->load(
-                    mlDsaKeyKey(key.keyID));
+                auto entry =
+                    lm.getLCLView()->load(signerPublicKeyKey(a1ID, key.keyID));
                 REQUIRE(entry);
-                auto const& mk = entry.current().data.mlDsaKey();
-                REQUIRE(mk.keyID == key.keyID);
-                REQUIRE(mk.publicKey == key.publicKey);
+                auto const& spk = entry.current().data.signerPublicKey();
+                REQUIRE(spk.accountID == a1ID);
+                REQUIRE(spk.keyID == key.keyID);
+                REQUIRE(spk.publicKey == key.publicKey);
                 REQUIRE(entry.current().ext.v() == 0);
             }
 
-            SECTION("registering again succeeds and changes nothing")
+            SECTION("adding again changes only the weight")
             {
-                auto before = app->getLedgerManager()
-                                  .getLCLView()
-                                  ->load(mlDsaKeyKey(key.keyID))
-                                  .current();
-                applyOk(*app, a1.tx({registerKeyOp(key)}));
-                auto after = app->getLedgerManager()
-                                 .getLCLView()
-                                 ->load(mlDsaKeyKey(key.keyID))
-                                 .current();
-                REQUIRE(before == after);
+                a1.setOptions(setSigner(fullKeySigner(key, 5)));
+                REQUIRE(a1.getNumSubEntries() == subEntries + 10);
+                REQUIRE(signerWeight(*app, a1, hashSignerKey(key)) == 5u);
             }
-            SECTION("needs medium threshold")
+            SECTION("change weight by hash")
             {
-                a1.setOptions(setMedThreshold(2));
-                auto res = directApplyResult(*app, a1.tx({registerKeyOp(key)}));
+                a1.setOptions(setSigner(hashSigner(key, 7)));
+                REQUIRE(a1.getNumSubEntries() == subEntries + 10);
+                REQUIRE(signerWeight(*app, a1, hashSignerKey(key)) == 7u);
+            }
+            SECTION("remove by hash")
+            {
+                a1.setOptions(setSigner(hashSigner(key, 0)));
+                REQUIRE(a1.getNumSubEntries() == subEntries);
+                REQUIRE(!signerWeight(*app, a1, hashSignerKey(key)));
+                REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+            }
+            SECTION("remove by full key")
+            {
+                a1.setOptions(setSigner(fullKeySigner(key, 0)));
+                REQUIRE(a1.getNumSubEntries() == subEntries);
+                REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+            }
+            SECTION("same key on another account has its own entry")
+            {
+                a2.setOptions(setSigner(fullKeySigner(key)));
+                REQUIRE(keyEntryExists(*app, a2ID, key.keyID));
+                a1.setOptions(setSigner(hashSigner(key, 0)));
+                REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+                REQUIRE(keyEntryExists(*app, a2ID, key.keyID));
+            }
+            SECTION("merge deletes the entry")
+            {
+                a1.merge(*root);
+                REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+            }
+            SECTION("merge with another subentry fails")
+            {
+                DataValue value{1};
+                a1.manageData("d", &value);
+                auto res = applyResult(*app, a1.tx({accountMerge(*root)}));
                 REQUIRE(res.result.code() == txFAILED);
-                REQUIRE(opCode(res, 0) == opBAD_AUTH);
+                REQUIRE(
+                    res.result.results()[0].tr().accountMergeResult().code() ==
+                    ACCOUNT_MERGE_HAS_SUB_ENTRIES);
             }
         }
 
-        SECTION("SetOptions accepts an ML-DSA signer")
+        SECTION("remove a missing signer is a no-op")
         {
             auto subEntries = a1.getNumSubEntries();
-            // no key entry needed
-            a1.setOptions(setSigner(mlDsaSigner(key)));
-            REQUIRE(a1.getNumSubEntries() == subEntries + 1);
-            a1.setOptions(setSigner(mlDsaSigner(key, 0)));
+            a1.setOptions(setSigner(hashSigner(key, 0)));
+            a1.setOptions(setSigner(fullKeySigner(key, 0)));
             REQUIRE(a1.getNumSubEntries() == subEntries);
+        }
 
-            SECTION("sponsored")
+        SECTION("hash-form add of a missing signer")
+        {
+            auto res = applyResult(
+                *app, a1.tx({setOptions(setSigner(hashSigner(key)))}));
+            REQUIRE(res.result.code() == txFAILED);
+            REQUIRE(setOptionsCode(res) == SET_OPTIONS_BAD_SIGNER);
+            REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+        }
+
+        SECTION("wrong key length")
+        {
+            for (size_t len : {size_t(0), size_t(1951)})
             {
-                auto tx = transactionFrameFromOps(
-                    networkID, *root,
-                    {root->op(beginSponsoringFutureReserves(a1)),
-                     a1.op(setOptions(setSigner(mlDsaSigner(key)))),
-                     a1.op(endSponsoringFutureReserves())},
-                    {a1});
-                applyOk(*app, tx);
-                REQUIRE(a1.getNumSubEntries() == subEntries + 1);
+                for (uint32_t weight : {1u, 0u})
+                {
+                    auto signer = fullKeySigner(key, weight);
+                    signer.key.publicKey().mlDsa65().resize(len);
+                    auto tx = a1.tx({setOptions(setSigner(signer))});
+                    REQUIRE(validationCode(*app, tx) == txFAILED);
+                    REQUIRE(setOptionsCode(tx->getResult()) ==
+                            SET_OPTIONS_BAD_SIGNER);
+                }
+            }
+        }
+
+        SECTION("low reserve")
+        {
+            auto minBalance = lm.getLastMinBalance(0);
+            auto poor =
+                root->create("poor", minBalance + 9 * reserve + 10 * fee);
+            auto addKey = poor.tx({setOptions(setSigner(fullKeySigner(key)))});
+            auto res = applyResult(*app, addKey);
+            REQUIRE(res.result.code() == txFAILED);
+            REQUIRE(setOptionsCode(res) == SET_OPTIONS_LOW_RESERVE);
+
+            root->pay(poor, reserve);
+            poor.setOptions(setSigner(fullKeySigner(key)));
+            REQUIRE(poor.getNumSubEntries() == 10);
+        }
+
+        SECTION("too many subentries")
+        {
+            TempReduceLimitsForTesting limits(10, getMaxOffersToCross());
+            DataValue value{1};
+            a1.manageData("d", &value);
+            auto res = applyResult(
+                *app, a1.tx({setOptions(setSigner(fullKeySigner(key)))}));
+            REQUIRE(res.result.code() == txFAILED);
+            REQUIRE(opCode(res, 0) == opTOO_MANY_SUBENTRIES);
+
+            a1.manageData("d", nullptr);
+            a1.setOptions(setSigner(fullKeySigner(key)));
+            REQUIRE(a1.getNumSubEntries() == 10);
+        }
+
+        auto sponsoredAdd = [&](TestAccount& sponsor, TestAccount& acc,
+                                MlDsaTestKey const& k) {
+            return transactionFrameFromOps(
+                networkID, sponsor,
+                {sponsor.op(beginSponsoringFutureReserves(acc)),
+                 acc.op(setOptions(setSigner(fullKeySigner(k)))),
+                 acc.op(endSponsoringFutureReserves())},
+                {acc});
+        };
+
+        SECTION("sponsorship")
+        {
+            auto s1 = root->create("s1", amount);
+            auto s2 = root->create("s2", amount);
+            auto poor = root->create("poor", lm.getLastMinBalance(0) +
+                                                 9 * reserve + 10 * fee);
+
+            SECTION("sponsored add moves 10 units")
+            {
+                applyOk(*app, sponsoredAdd(s1, a1, key));
+                REQUIRE(a1.getNumSubEntries() == 10);
+                REQUIRE(sponsorCounts(*app, s1) == std::make_pair(10u, 0u));
+                REQUIRE(sponsorCounts(*app, a1) == std::make_pair(0u, 10u));
+                REQUIRE(signerSponsor(*app, a1, hashSignerKey(key)) ==
+                        std::make_optional<AccountID>(s1.getPublicKey()));
+
+                SECTION("weight change keeps the sponsor")
+                {
+                    a1.setOptions(setSigner(hashSigner(key, 9)));
+                    REQUIRE(signerSponsor(*app, a1, hashSignerKey(key)) ==
+                            std::make_optional<AccountID>(s1.getPublicKey()));
+                }
+                SECTION("removal releases 10 units")
+                {
+                    a1.setOptions(setSigner(hashSigner(key, 0)));
+                    REQUIRE(sponsorCounts(*app, s1) == std::make_pair(0u, 0u));
+                    REQUIRE(sponsorCounts(*app, a1) == std::make_pair(0u, 0u));
+                    REQUIRE(a1.getNumSubEntries() == 0);
+                    REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+                }
+                SECTION("merge releases 10 units")
+                {
+                    a1.merge(*root);
+                    REQUIRE(sponsorCounts(*app, s1) == std::make_pair(0u, 0u));
+                    REQUIRE(!keyEntryExists(*app, a1ID, key.keyID));
+                }
+                SECTION("revoke: remove")
+                {
+                    applyOk(
+                        *app,
+                        s1.tx({revokeSponsorship(a1ID, hashSignerKey(key))}));
+                    REQUIRE(sponsorCounts(*app, s1) == std::make_pair(0u, 0u));
+                    REQUIRE(sponsorCounts(*app, a1) == std::make_pair(0u, 0u));
+                    REQUIRE(!signerSponsor(*app, a1, hashSignerKey(key)));
+                    REQUIRE(a1.getNumSubEntries() == 10);
+                }
+                SECTION("revoke: remove with low reserve")
+                {
+                    applyOk(*app,
+                            a1.tx({payment(*root, a1.getAvailableBalance() -
+                                                      9 * reserve - fee)}));
+                    auto res = applyResult(
+                        *app,
+                        s1.tx({revokeSponsorship(a1ID, hashSignerKey(key))}));
+                    REQUIRE(res.result.code() == txFAILED);
+                    REQUIRE(revokeCode(res, 0) ==
+                            REVOKE_SPONSORSHIP_LOW_RESERVE);
+                }
+                SECTION("revoke: transfer")
+                {
+                    applyOk(
+                        *app,
+                        transactionFrameFromOps(
+                            networkID, s1,
+                            {s2.op(beginSponsoringFutureReserves(s1)),
+                             s1.op(revokeSponsorship(a1ID, hashSignerKey(key))),
+                             s1.op(endSponsoringFutureReserves())},
+                            {s2}));
+                    REQUIRE(sponsorCounts(*app, s1) == std::make_pair(0u, 0u));
+                    REQUIRE(sponsorCounts(*app, s2) == std::make_pair(10u, 0u));
+                    REQUIRE(sponsorCounts(*app, a1) == std::make_pair(0u, 10u));
+                    REQUIRE(signerSponsor(*app, a1, hashSignerKey(key)) ==
+                            std::make_optional<AccountID>(s2.getPublicKey()));
+                }
+                SECTION("revoke: transfer with low reserve")
+                {
+                    auto res = applyResult(
+                        *app,
+                        transactionFrameFromOps(
+                            networkID, s1,
+                            {poor.op(beginSponsoringFutureReserves(s1)),
+                             s1.op(revokeSponsorship(a1ID, hashSignerKey(key))),
+                             s1.op(endSponsoringFutureReserves())},
+                            {poor}));
+                    REQUIRE(res.result.code() == txFAILED);
+                    REQUIRE(revokeCode(res, 1) ==
+                            REVOKE_SPONSORSHIP_LOW_RESERVE);
+                }
+            }
+            SECTION("revoke: establish")
+            {
+                a1.setOptions(setSigner(fullKeySigner(key)));
+                applyOk(*app,
+                        transactionFrameFromOps(
+                            networkID, a1,
+                            {s1.op(beginSponsoringFutureReserves(a1)),
+                             a1.op(revokeSponsorship(a1ID, hashSignerKey(key))),
+                             a1.op(endSponsoringFutureReserves())},
+                            {s1}));
+                REQUIRE(sponsorCounts(*app, s1) == std::make_pair(10u, 0u));
+                REQUIRE(sponsorCounts(*app, a1) == std::make_pair(0u, 10u));
+                REQUIRE(signerSponsor(*app, a1, hashSignerKey(key)) ==
+                        std::make_optional<AccountID>(s1.getPublicKey()));
+            }
+            SECTION("revoke: establish with low reserve")
+            {
+                a1.setOptions(setSigner(fullKeySigner(key)));
+                auto res = applyResult(
+                    *app,
+                    transactionFrameFromOps(
+                        networkID, a1,
+                        {poor.op(beginSponsoringFutureReserves(a1)),
+                         a1.op(revokeSponsorship(a1ID, hashSignerKey(key))),
+                         a1.op(endSponsoringFutureReserves())},
+                        {poor}));
+                REQUIRE(res.result.code() == txFAILED);
+                REQUIRE(revokeCode(res, 1) == REVOKE_SPONSORSHIP_LOW_RESERVE);
+            }
+            SECTION("sponsored add with low sponsor reserve")
+            {
+                auto res = applyResult(*app, sponsoredAdd(poor, a1, key));
+                REQUIRE(res.result.code() == txFAILED);
+                REQUIRE(
+                    res.result.results()[1].tr().setOptionsResult().code() ==
+                    SET_OPTIONS_LOW_RESERVE);
+            }
+            SECTION("revoke with a full key signer is malformed")
+            {
+                a1.setOptions(setSigner(fullKeySigner(key)));
+                auto tx =
+                    a1.tx({revokeSponsorship(a1ID, fullKeySigner(key).key)});
+                REQUIRE(validationCode(*app, tx) == txFAILED);
+                REQUIRE(revokeCode(tx->getResult(), 0) ==
+                        REVOKE_SPONSORSHIP_MALFORMED);
             }
         }
 
         SECTION("acceptance: payment signed only with ML-DSA")
         {
-            registerKey(key);
             makeMlDsaOnly(a1, key);
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
@@ -479,7 +749,7 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             SECTION("scope validity is checked before anything else")
             {
                 auto unknown = makeKey(7);
-                // wrong sequence number and an unregistered key
+                // wrong sequence number and a key that is not a signer
                 auto bad =
                     a1.tx({payment(*root, 100)}, a1.nextSequenceNumber() + 10);
                 auto hb = bad->getContentsHash();
@@ -536,7 +806,9 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             SECTION("keyed and legacy signatures do not satisfy ML-DSA signer")
             {
                 REQUIRE(validationCode(*app,
-                                       makeV2Tx(*app, v1, {keyedSig(a1, h)})) ==
+                                       makeV2Tx(*app, v1,
+                                                {keyedSig(a1, networkID, h,
+                                                          scopeOf({0, 1}))})) ==
                         txBAD_AUTH);
                 REQUIRE(validationCode(
                             *app, makeV2Tx(*app, v1, {legacySig(a1, h)})) ==
@@ -544,30 +816,20 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             }
         }
 
-        SECTION("signer added but key never registered")
+        SECTION("signer added and used in the same transaction")
         {
-            makeMlDsaOnly(a1, key);
-            auto v1 = a1.tx({payment(*root, 100)});
-            auto v2 = makeV2Tx(*app, v1,
-                               {mlDsaSig(key, networkID, v1->getContentsHash(),
-                                         scopeOf({0, 1}))});
-            REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
-            REQUIRE(directApplyResult(*app, v2).result.code() == txBAD_AUTH);
-        }
-
-        SECTION("register and use in the same transaction")
-        {
-            makeMlDsaOnly(a1, key);
-            auto v1 = a1.tx({registerKeyOp(key), payment(*root, 100)});
-            auto v2 = makeV2Tx(*app, v1,
-                               {mlDsaSig(key, networkID, v1->getContentsHash(),
-                                         scopeOf({0, 1, 2}))});
-            REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
+            auto v1 = a1.tx({setOptions(setSigner(fullKeySigner(key))),
+                             payment(*root, 100)});
+            auto h = v1->getContentsHash();
+            auto v2 = makeV2Tx(
+                *app, v1,
+                {legacySig(a1, h), mlDsaSig(key, networkID, h, scopeOf({2}))});
+            REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
         }
 
         SECTION("ML-DSA signature does not satisfy an Ed25519 signer")
         {
-            registerKey(key);
+            a2.setOptions(setSigner(fullKeySigner(key)));
             auto v1 = a1.tx({payment(*root, 100)});
             auto v2 = makeV2Tx(*app, v1,
                                {mlDsaSig(key, networkID, v1->getContentsHash(),
@@ -577,43 +839,44 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
 
         SECTION("Ed25519 meets the threshold first")
         {
-            registerKey(key);
-            a1.setOptions(setSigner(mlDsaSigner(key)));
+            a1.setOptions(setSigner(fullKeySigner(key)));
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
             auto v2 = makeV2Tx(*app, v1,
-                               {keyedSig(a1, h),
+                               {keyedSig(a1, networkID, h, scopeOf({0, 1})),
                                 mlDsaSig(key, networkID, h, scopeOf({0, 1}))});
             REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
         }
 
         SECTION("ML-DSA and Ed25519 signers together meet the threshold")
         {
-            registerKey(key);
-            a1.setOptions(setSigner(mlDsaSigner(key)) | setLowThreshold(2) |
+            a1.setOptions(setSigner(fullKeySigner(key)) | setLowThreshold(2) |
                           setMedThreshold(2) | setHighThreshold(2));
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
             auto v2 = makeV2Tx(*app, v1,
                                {mlDsaSig(key, networkID, h, scopeOf({0, 1})),
-                                keyedSig(a1, h)});
+                                keyedSig(a1, networkID, h, scopeOf({0, 1}))});
             REQUIRE(validationCode(*app, v2) == txSUCCESS);
             applyOk(*app, v2);
         }
 
-        SECTION("ML-DSA key as an extra signer is malformed")
+        SECTION("ML-DSA signer keys as extra signers are malformed")
         {
-            registerKey(key);
-            PreconditionsV2 cond;
-            cond.extraSigners.push_back(mlDsaSignerKey(key));
-            auto tx = transactionFrameFromOps(networkID, a1,
-                                              {payment(*root, 100)}, {}, cond);
-            REQUIRE(validationCode(*app, tx) == txMALFORMED);
+            a1.setOptions(setSigner(fullKeySigner(key)));
+            for (auto const& signerKey :
+                 {fullKeySigner(key).key, hashSignerKey(key)})
+            {
+                PreconditionsV2 cond;
+                cond.extraSigners.push_back(signerKey);
+                auto tx = transactionFrameFromOps(
+                    networkID, a1, {payment(*root, 100)}, {}, cond);
+                REQUIRE(validationCode(*app, tx) == txMALFORMED);
+            }
         }
 
         SECTION("acceptance: one key on two accounts")
         {
-            registerKey(key);
             makeMlDsaOnly(a1, key);
             makeMlDsaOnly(a2, key);
             auto v1 = a1.tx({payment(*root, 100), a2.op(payment(*root, 100))});
@@ -642,7 +905,6 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
 
         SECTION("scope bits 0, 7, 8 and 100")
         {
-            registerKey(key);
             makeMlDsaOnly(a1, key);
             std::vector<Operation> ops(100, payment(*root, 1));
             auto v1 = a1.tx(ops);
@@ -670,7 +932,6 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
 
         SECTION("fee bumps")
         {
-            registerKey(key);
             auto feeSource = root->create("feeSource", amount);
             makeMlDsaOnly(feeSource, key);
             auto v1 = a1.tx({payment(*root, 100)});
@@ -690,8 +951,10 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 }
                 SECTION("V2 inner")
                 {
-                    auto inner = makeV2Tx(
-                        *app, v1, {keyedSig(a1, v1->getContentsHash())});
+                    auto inner =
+                        makeV2Tx(*app, v1,
+                                 {keyedSig(a1, networkID, v1->getContentsHash(),
+                                           scopeOf({0, 1}))});
                     auto fb = makeFeeBumpTx(feeSource, inner->getEnvelope());
                     auto tx = makeFeeBumpV2(
                         *app, fb,
@@ -740,7 +1003,9 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 {
                     auto fb = makeFeeBumpTx(fees, inner->getEnvelope());
                     auto tx = makeFeeBumpV2(
-                        *app, fb, {keyedSig(fees, feeBumpHash(*app, fb))});
+                        *app, fb,
+                        {keyedSig(fees, networkID, feeBumpHash(*app, fb),
+                                  scopeOf({0}))});
                     REQUIRE(validationCode(*app, tx) == txSUCCESS);
                     REQUIRE(applyResult(*app, tx).result.code() ==
                             txFEE_BUMP_INNER_SUCCESS);
@@ -763,16 +1028,23 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
 
         SECTION("signature checker")
         {
-            registerKey(key);
+            a1.setOptions(setSigner(fullKeySigner(key)));
+            a2.setOptions(setSigner(fullKeySigner(key)));
             auto v1 = a1.tx({payment(*root, 100), payment(*root, 100)});
             auto h = v1->getContentsHash();
-            xdr::xvector<TransactionSignature, 20> sigs;
-            sigs.push_back(mlDsaSig(key, networkID, h, scopeOf({0, 1})));
-            auto protocol = app->getLedgerManager()
-                                .getLastClosedLedgerHeader()
-                                .header.ledgerVersion;
-            auto lcl = app->getLedgerManager().getLCLView();
-            std::vector<Signer> signers{mlDsaSigner(key)};
+            auto protocol = lm.getLastClosedLedgerHeader().header.ledgerVersion;
+            auto lcl = lm.getLCLView();
+            std::vector<Signer> signers{hashSigner(key)};
+            auto makeSigs = [](std::vector<TransactionSignature> const& v) {
+                xdr::xvector<TransactionSignature, 20> sigs;
+                for (auto const& s : v)
+                {
+                    sigs.push_back(s);
+                }
+                return sigs;
+            };
+            auto sigs =
+                makeSigs({mlDsaSig(key, networkID, h, scopeOf({0, 1}))});
 
             SECTION("verified once across checks")
             {
@@ -780,52 +1052,94 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 {
                     SignatureChecker::CheckScope scope(checker, 0, *lcl,
                                                        networkID);
-                    REQUIRE(checker.checkSignature(signers, 1));
+                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
                 }
                 {
                     SignatureChecker::CheckScope scope(checker, 1, *lcl,
                                                        networkID);
-                    REQUIRE(checker.checkSignature(signers, 1));
+                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
                 }
                 {
                     SignatureChecker::CheckScope scope(checker, 2, *lcl,
                                                        networkID);
-                    REQUIRE(!checker.checkSignature(signers, 1));
+                    REQUIRE(!checker.checkSignature(signers, 1, &a1ID));
                 }
                 REQUIRE(checker.checkAllSignaturesUsed());
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 1);
+                REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 1);
+            }
+            SECTION("one key listed by two accounts is read and verified once")
+            {
+                auto both =
+                    makeSigs({mlDsaSig(key, networkID, h, scopeOf({1, 2}))});
+                SignatureChecker checker(protocol, h, both);
+                {
+                    SignatureChecker::CheckScope scope(checker, 1, *lcl,
+                                                       networkID);
+                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
+                }
+                {
+                    SignatureChecker::CheckScope scope(checker, 2, *lcl,
+                                                       networkID);
+                    REQUIRE(checker.checkSignature(signers, 1, &a2ID));
+                }
+                REQUIRE(checker.getMlDsaVerificationsForTesting() == 1);
+                REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 1);
+            }
+            SECTION("two signatures by one key read it once")
+            {
+                auto two =
+                    makeSigs({mlDsaSig(key, networkID, h, scopeOf({0})),
+                              mlDsaSig(key, networkID, h, scopeOf({1}))});
+                SignatureChecker checker(protocol, h, two);
+                for (uint32_t i : {0u, 1u})
+                {
+                    SignatureChecker::CheckScope scope(checker, i, *lcl,
+                                                       networkID);
+                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
+                }
+                REQUIRE(checker.checkAllSignaturesUsed());
+                REQUIRE(checker.getMlDsaVerificationsForTesting() == 2);
+                REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 1);
             }
             SECTION("not verified without a matching signer")
             {
                 SignatureChecker checker(protocol, h, sigs);
                 SignatureChecker::CheckScope scope(checker, 0, *lcl, networkID);
                 REQUIRE(!checker.checkSignature(
-                    {mlDsaSigner(makeKey(3)),
+                    {hashSigner(makeKey(3)),
                      Signer{KeyUtils::convertKey<SignerKey>(a1.getPublicKey()),
                             1}},
-                    1));
+                    1, &a1ID));
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 0);
+                REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 0);
                 REQUIRE(!checker.checkAllSignaturesUsed());
             }
             SECTION("not considered outside a check")
             {
                 SignatureChecker checker(protocol, h, sigs);
-                REQUIRE(!checker.checkSignature(signers, 1));
+                REQUIRE(!checker.checkSignature(signers, 1, &a1ID));
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 0);
+            }
+            SECTION("not considered without the account")
+            {
+                SignatureChecker checker(protocol, h, sigs);
+                SignatureChecker::CheckScope scope(checker, 0, *lcl, networkID);
+                REQUIRE(!checker.checkSignature(signers, 1));
+                REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 0);
             }
             SECTION("not considered when skipped")
             {
                 SignatureChecker checker(protocol, h, sigs);
-                checker.skipScopedSignatures();
+                checker.skipMlDsaSignatures();
                 SignatureChecker::CheckScope scope(checker, 0, *lcl, networkID);
-                REQUIRE(!checker.checkSignature(signers, 1));
+                REQUIRE(!checker.checkSignature(signers, 1, &a1ID));
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 0);
             }
         }
 
         SECTION("Soroban transaction from an ML-DSA-only account")
         {
-            registerKey(key);
             makeMlDsaOnly(a1, key);
             SorobanResources resources;
             resources.instructions = 2'000'000;
@@ -840,24 +1154,24 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             applyOk(*app, v2);
         }
 
-        SECTION("ML_DSA_KEY ledger keys elsewhere")
+        SECTION("SIGNER_PUBLIC_KEY ledger keys elsewhere")
         {
+            a1.setOptions(setSigner(fullKeySigner(key)));
             SECTION("revoke sponsorship")
             {
-                auto res = directApplyResult(
-                    *app, a1.tx({revokeSponsorship(mlDsaKeyKey(key.keyID))}));
-                REQUIRE(res.result.code() == txFAILED);
-                REQUIRE(res.result.results()[0]
-                            .tr()
-                            .revokeSponsorshipResult()
-                            .code() == REVOKE_SPONSORSHIP_MALFORMED);
+                auto tx = a1.tx(
+                    {revokeSponsorship(signerPublicKeyKey(a1ID, key.keyID))});
+                REQUIRE(validationCode(*app, tx) == txFAILED);
+                REQUIRE(revokeCode(tx->getResult(), 0) ==
+                        REVOKE_SPONSORSHIP_MALFORMED);
             }
             SECTION("Soroban footprint")
             {
                 SorobanResources resources;
                 resources.instructions = 2'000'000;
                 resources.writeBytes = 3'000;
-                resources.footprint.readOnly.push_back(mlDsaKeyKey(key.keyID));
+                resources.footprint.readOnly.push_back(
+                    signerPublicKeyKey(a1ID, key.keyID));
                 auto upload = createUploadWasmOperation(1000);
                 LedgerKey codeKey(CONTRACT_CODE);
                 codeKey.contractCode().hash = sha256(

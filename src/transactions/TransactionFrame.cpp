@@ -475,7 +475,8 @@ TransactionFrame::checkSignature(SignatureChecker& signatureChecker,
     }
     signers.insert(signers.end(), acc.signers.begin(), acc.signers.end());
 
-    return signatureChecker.checkSignature(signers, neededWeight);
+    return signatureChecker.checkSignature(signers, neededWeight,
+                                           &acc.accountID);
 }
 
 bool
@@ -542,7 +543,7 @@ TransactionFrame::checkOperationSignatures(
 bool
 TransactionFrame::checkAllTransactionSignatures(
     SignatureChecker& signatureChecker, LedgerEntryWrapper const& sourceAccount,
-    uint32_t ledgerVersion) const
+    AbstractLedgerView const& ledgerView, uint32_t ledgerVersion) const
 {
     ZoneScoped;
     if (!sourceAccount)
@@ -550,13 +551,20 @@ TransactionFrame::checkAllTransactionSignatures(
         return false;
     }
 
-    if (!checkSignature(
-            signatureChecker, sourceAccount,
-            sourceAccount.current().data.account().thresholds[THRESHOLD_LOW]))
     {
-        return false;
+        SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
+                                                mNetworkID);
+        if (!checkSignature(signatureChecker, sourceAccount,
+                            sourceAccount.current()
+                                .data.account()
+                                .thresholds[THRESHOLD_LOW]))
+        {
+            return false;
+        }
     }
 
+    // Extra signers are checked outside any CheckScope so that only legacy
+    // signatures can satisfy them.
     if (protocolVersionStartsFrom(ledgerVersion, ProtocolVersion::V_19) &&
         !checkExtraSigners(signatureChecker))
     {
@@ -909,7 +917,7 @@ TransactionFrame::checkSorobanResources(
         case CONFIG_SETTING:
         case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        case ML_DSA_KEY:
+        case SIGNER_PUBLIC_KEY:
 #endif
             diagnosticEvents.pushError(
                 SCE_STORAGE, SCEC_UNEXPECTED_TYPE,
@@ -1304,17 +1312,20 @@ TransactionFrame::commonValidPreSeqNum(
         return std::nullopt;
     }
 #endif
-#ifdef CAP_0092_ML_DSA_SIGNATURES
+#ifdef CAP_0091_KEYED_SIGNATURES
     if (mEnvelope.type() == ENVELOPE_TYPE_TX_V2)
     {
         auto const& sigs = mEnvelope.v2().signatures;
+#ifdef CAP_0092_ML_DSA_SIGNATURES
         if (hasMlDsaSignature(sigs) &&
             protocolVersionIsBefore(ledgerVersion, ML_DSA_PROTOCOL_VERSION))
         {
             txResult.setInnermostError(txNOT_SUPPORTED);
             return std::nullopt;
         }
-        if (!mlDsaScopesAreValid(sigs, getNumOperations()))
+#endif
+        if (!signatureScopesAreValid(sigs,
+                                     static_cast<uint32_t>(getNumOperations())))
         {
             txResult.setInnermostError(txMALFORMED);
             return std::nullopt;
@@ -1359,7 +1370,8 @@ TransactionFrame::commonValidPreSeqNum(
                 return std::nullopt;
             }
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-            if (signer.type() == SIGNER_KEY_TYPE_ML_DSA_65)
+            if (signer.type() == SIGNER_KEY_TYPE_PUBLIC_KEY ||
+                signer.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
             {
                 txResult.setInnermostError(txMALFORMED);
                 return std::nullopt;
@@ -1767,14 +1779,9 @@ TransactionFrame::commonValid(
         return res;
     }
 
-    bool sigsOk;
-    {
-        SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
-                                                mNetworkID);
-        sigsOk = checkAllTransactionSignatures(signatureChecker, *sourceAccount,
-                                               header.current().ledgerVersion);
-    }
-    if (!sigsOk)
+    if (!checkAllTransactionSignatures(signatureChecker, *sourceAccount,
+                                       ledgerView,
+                                       header.current().ledgerVersion))
     {
         txResult.setInnermostError(txBAD_AUTH);
         return res;

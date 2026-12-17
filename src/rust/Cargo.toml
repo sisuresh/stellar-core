@@ -122,7 +122,7 @@ tracy-client = { version = "=0.17.0", features = [
 version = "=31.0.0"
 git = "https://github.com/sisuresh/rs-stellar-contract-env"
 package = "soroban-env-host"
-rev = "67c919fdc5bc8523759948e8606069e025b46eee"
+rev = "f72411514a79e744cbfa17612f28f17b800ee26a"
 optional = true
 
 [dependencies.soroban-env-host-p30]

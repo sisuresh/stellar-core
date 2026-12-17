@@ -401,7 +401,7 @@ calculateDeltaBalance(AggregatedEvents& agg,
     case TTL:
         break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
         break;
 #endif
     }

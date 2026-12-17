@@ -34,7 +34,7 @@ KeyFunctions<SignerKey>::getKeyVersionIsSupported(
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return true;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case strKey::STRKEY_ML_DSA_65:
+    case strKey::STRKEY_SIGNER_PUBLIC_KEY_HASH:
         return true;
 #endif
     default:
@@ -57,7 +57,7 @@ KeyFunctions<SignerKey>::getKeyVersionIsVariableLength(
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return true;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case strKey::STRKEY_ML_DSA_65:
+    case strKey::STRKEY_SIGNER_PUBLIC_KEY_HASH:
         return false;
 #endif
     default:
@@ -79,8 +79,8 @@ KeyFunctions<SignerKey>::toKeyType(strKey::StrKeyVersionByte keyVersion)
     case strKey::STRKEY_SIGNED_PAYLOAD_ED25519:
         return SignerKeyType::SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case strKey::STRKEY_ML_DSA_65:
-        return SignerKeyType::SIGNER_KEY_TYPE_ML_DSA_65;
+    case strKey::STRKEY_SIGNER_PUBLIC_KEY_HASH:
+        return SignerKeyType::SIGNER_KEY_TYPE_PUBLIC_KEY_HASH;
 #endif
     default:
         throw std::invalid_argument("invalid signer key type");
@@ -101,8 +101,8 @@ KeyFunctions<SignerKey>::toKeyVersion(SignerKeyType keyType)
     case SignerKeyType::SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD:
         return strKey::STRKEY_SIGNED_PAYLOAD_ED25519;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case SignerKeyType::SIGNER_KEY_TYPE_ML_DSA_65:
-        return strKey::STRKEY_ML_DSA_65;
+    case SignerKeyType::SIGNER_KEY_TYPE_PUBLIC_KEY_HASH:
+        return strKey::STRKEY_SIGNER_PUBLIC_KEY_HASH;
 #endif
     default:
         throw std::invalid_argument("invalid signer key type");
@@ -147,8 +147,8 @@ KeyFunctions<SignerKey>::getKeyValue(SignerKey const& key)
     case SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD:
         return xdr::xdr_to_opaque(key.ed25519SignedPayload());
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case SIGNER_KEY_TYPE_ML_DSA_65:
-        return xdr::xdr_to_opaque(key.mlDsa65());
+    case SIGNER_KEY_TYPE_PUBLIC_KEY_HASH:
+        return xdr::xdr_to_opaque(key.publicKeyHash());
 #endif
     default:
         throw std::invalid_argument("invalid signer key type");
@@ -174,8 +174,8 @@ KeyFunctions<SignerKey>::setKeyValue(SignerKey& key,
         xdr::xdr_from_opaque(data, key.ed25519SignedPayload());
         break;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case SIGNER_KEY_TYPE_ML_DSA_65:
-        xdr::xdr_from_opaque(data, key.mlDsa65());
+    case SIGNER_KEY_TYPE_PUBLIC_KEY_HASH:
+        xdr::xdr_from_opaque(data, key.publicKeyHash());
         break;
 #endif
     default:

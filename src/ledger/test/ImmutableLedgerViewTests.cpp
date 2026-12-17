@@ -1099,7 +1099,7 @@ TEST_CASE("invariant check concurrent with state advance", "[snapshot]")
                               CLAIMABLE_BALANCE, LIQUIDITY_POOL
 #ifdef CAP_0092_ML_DSA_SIGNATURES
                               ,
-                              ML_DSA_KEY
+                              SIGNER_PUBLIC_KEY
 #endif
                  })
             {

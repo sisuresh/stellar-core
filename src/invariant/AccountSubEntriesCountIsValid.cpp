@@ -6,10 +6,12 @@
 #include "invariant/InvariantManager.h"
 #include "ledger/LedgerTxn.h"
 #include "main/Application.h"
+#include "transactions/TransactionUtils.h"
 #include "util/GlobalChecks.h"
 #include "util/Logging.h"
 #include "util/UnorderedMap.h"
 #include <fmt/format.h>
+#include <map>
 
 namespace stellar
 {
@@ -67,9 +69,12 @@ updateChangedSubEntriesCount(
         change.numSubEntries =
             (current ? int32_t(current->data.account().numSubEntries) : 0) -
             (previous ? int32_t(previous->data.account().numSubEntries) : 0);
-        change.signers =
-            (current ? int32_t(current->data.account().signers.size()) : 0) -
-            (previous ? int32_t(previous->data.account().signers.size()) : 0);
+        change.signers = (current ? int32_t(getSignersSubEntryCount(
+                                        current->data.account().signers))
+                                  : 0) -
+                         (previous ? int32_t(getSignersSubEntryCount(
+                                         previous->data.account().signers))
+                                   : 0);
         change.calculatedSubEntries += change.signers;
         break;
     }
@@ -101,7 +106,7 @@ updateChangedSubEntriesCount(
     case CONFIG_SETTING:
     case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         // Claimable balances, liquidity pools, contract data, configuration
         // settings, and TTL entries are not subentries
@@ -126,6 +131,37 @@ updateChangedSubEntriesCount(
         updateChangedSubEntriesCount(subEntriesChange, current, previous);
     }
 }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+// Each SIGNER_KEY_TYPE_PUBLIC_KEY_HASH signer must come with exactly one
+// SIGNER_PUBLIC_KEY entry of the same account, key ID and type, and vice versa.
+// Counts +1 per signer and -1 per entry in `le`, times `sign`.
+static void
+updateSignerPublicKeyBalance(
+    std::map<std::pair<LedgerKey, int32_t>, int32_t>& balance,
+    LedgerEntry const& le, int32_t sign)
+{
+    if (le.data.type() == ACCOUNT)
+    {
+        auto const& ae = le.data.account();
+        for (auto const& s : ae.signers)
+        {
+            if (s.key.type() == SIGNER_KEY_TYPE_PUBLIC_KEY_HASH)
+            {
+                auto const& h = s.key.publicKeyHash();
+                balance[{signerPublicKeyKey(ae.accountID, h.keyID),
+                         static_cast<int32_t>(h.type)}] += sign;
+            }
+        }
+    }
+    else if (le.data.type() == SIGNER_PUBLIC_KEY)
+    {
+        auto const& spk = le.data.signerPublicKey();
+        balance[{signerPublicKeyKey(spk.accountID, spk.keyID),
+                 static_cast<int32_t>(spk.publicKey.type())}] -= sign;
+    }
+}
+#endif
 
 AccountSubEntriesCountIsValid::AccountSubEntriesCountIsValid()
     : Invariant(false)
@@ -193,11 +229,13 @@ AccountSubEntriesCountIsValid::checkOnOperationApply(
             auto const& change = subEntriesChange[account.accountID];
             int32_t numSigners =
                 account.numSubEntries + change.numSubEntries - change.signers;
-            if (numSigners != static_cast<int32_t>(account.signers.size()))
+            auto signerSubEntries =
+                static_cast<int32_t>(getSignersSubEntryCount(account.signers));
+            if (numSigners != signerSubEntries)
             {
                 int32_t otherSubEntries =
                     static_cast<int32_t>(account.numSubEntries) -
-                    static_cast<int32_t>(account.signers.size());
+                    signerSubEntries;
                 return fmt::format(
                     FMT_STRING(
                         "Deleted Account {} has {:d} subentries other than"
@@ -206,6 +244,33 @@ AccountSubEntriesCountIsValid::checkOnOperationApply(
             }
         }
     }
+
+#ifdef CAP_0092_ML_DSA_SIGNATURES
+    std::map<std::pair<LedgerKey, int32_t>, int32_t> balance;
+    for (auto const& entryDelta : ltxDelta.entry)
+    {
+        for (auto const& [genLe, sign] :
+             {std::make_pair(entryDelta.second.current, 1),
+              std::make_pair(entryDelta.second.previous, -1)})
+        {
+            if (genLe && genLe->type() == InternalLedgerEntryType::LEDGER_ENTRY)
+            {
+                updateSignerPublicKeyBalance(balance, genLe->ledgerEntry(),
+                                             sign);
+            }
+        }
+    }
+    for (auto const& [k, v] : balance)
+    {
+        if (v != 0)
+        {
+            return fmt::format(
+                FMT_STRING("Account {} signer public key entries do not match "
+                           "its signers"),
+                KeyUtils::toStrKey(k.first.signerPublicKey().accountID));
+        }
+    }
+#endif
     return {};
 }
 }

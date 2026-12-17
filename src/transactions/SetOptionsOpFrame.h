@@ -20,6 +20,8 @@ class SetOptionsOpFrame : public OperationFrame
     }
     SetOptionsOp const& mSetOptions;
 
+    // The signer key as stored on the account.
+    SignerKey storedSignerKey() const;
     bool addOrChangeSigner(AbstractLedgerTxn& ltx, OperationResult& res) const;
     void deleteSigner(AbstractLedgerTxn& ltx, LedgerTxnHeader const& header,
                       LedgerTxnEntry& sourceAccount) const;

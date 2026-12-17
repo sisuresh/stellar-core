@@ -119,7 +119,7 @@ getShortKey(LedgerKey const& key)
     case CONFIG_SETTING:
     case TTL:
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    case ML_DSA_KEY:
+    case SIGNER_PUBLIC_KEY:
 #endif
         return 0;
     }

@@ -57,7 +57,7 @@ class LedgerEntryIsValid : public Invariant
     std::string checkIsValid(TTLEntry const& te, LedgerEntry const* previous,
                              uint32 version) const;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    std::string checkIsValid(MlDsaKeyEntry const& mk,
+    std::string checkIsValid(SignerPublicKeyEntry const& mk,
                              LedgerEntry const* previous, uint32 version) const;
 #endif
 

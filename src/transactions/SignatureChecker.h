@@ -10,6 +10,7 @@
 #include "xdr/Stellar-types.h"
 
 #include <atomic>
+#include <map>
 #include <set>
 #include <stdint.h>
 #include <vector>
@@ -23,8 +24,8 @@ class SignatureChecker
   public:
     // Marks the checkSignature calls made during its lifetime as authorization
     // check `checkIndex` (0 for the transaction or fee source, i + 1 for
-    // operation i) against `ledgerView`. ML-DSA signatures are only considered
-    // inside one.
+    // operation i) against `ledgerView`. Scoped signatures (keyed Ed25519 and
+    // ML-DSA) are only considered inside one.
     class CheckScope
     {
         SignatureChecker& mChecker;
@@ -36,7 +37,7 @@ class SignatureChecker
     };
     // Never consider ML-DSA signatures. For passes whose results are
     // discarded.
-    void skipScopedSignatures();
+    void skipMlDsaSignatures();
 
     // Construct a checker for validating `signatures` over `contentsHash`.
     explicit SignatureChecker(
@@ -58,9 +59,12 @@ class SignatureChecker
                               Hash const& contentsHash,
                               TransactionEnvelope const& envelope,
                               bool isOverlayValidation = false);
+    // `accountID` owns `signersV`; without it, SIGNER_KEY_TYPE_PUBLIC_KEY_HASH
+    // signers are not considered.
 #ifdef BUILD_TESTS
     virtual bool checkSignature(std::vector<Signer> const& signersV,
-                                int32_t neededWeight);
+                                int32_t neededWeight,
+                                AccountID const* accountID = nullptr);
     virtual bool checkAllSignaturesUsed() const;
     virtual ~SignatureChecker() = default;
 
@@ -70,7 +74,8 @@ class SignatureChecker
     virtual void disableCacheMetricsTracking();
 #else
     bool checkSignature(std::vector<Signer> const& signersV,
-                        int32_t neededWeight);
+                        int32_t neededWeight,
+                        AccountID const* accountID = nullptr);
     bool checkAllSignaturesUsed() const;
 
     // Do not record signature cache metrics for this instance. This should be
@@ -96,6 +101,11 @@ class SignatureChecker
     {
         return mMlDsaVerifications;
     }
+    uint32_t
+    getSignerPublicKeyLoadsForTesting() const
+    {
+        return mSignerPublicKeyLoads;
+    }
 #endif
 
   private:
@@ -112,7 +122,7 @@ class SignatureChecker
     uint32_t mCheckIndex{0};
     AbstractLedgerView const* mLedgerView{nullptr};
     Hash const* mNetworkID{nullptr};
-    bool mSkipScopedSignatures{false};
+    bool mSkipMlDsaSignatures{false};
 
     // Whether this checker enforces TX_ED25519_VERIFY_BUDGET.
     bool const mEnforceVerifyBudget;
@@ -136,10 +146,14 @@ class SignatureChecker
     bool verifyKeyed(size_t i);
 #endif
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-    // Verifies (at most once) ML-DSA signature `i` against the key entry in
-    // the current check's ledger view. Not counted against the budget.
-    bool verifyMlDsa(size_t i);
+    // Verifies (at most once) ML-DSA signature `i` against the key entry of
+    // `accountID` in the current check's ledger view. Not counted against the
+    // budget.
+    bool verifyMlDsa(size_t i, AccountID const& accountID);
+    // Keys read so far, by key ID.
+    std::map<Hash, SignerPublicKey> mSignerPublicKeys;
     uint32_t mMlDsaVerifications{0};
+    uint32_t mSignerPublicKeyLoads{0};
 #endif
 
     // Number of ed25519 verifications performed by this checker
@@ -181,7 +195,8 @@ class AlwaysValidSignatureChecker : public SignatureChecker
     }
 
     bool
-    checkSignature(std::vector<Signer> const&, int32_t) override
+    checkSignature(std::vector<Signer> const&, int32_t,
+                   AccountID const*) override
     {
         return true;
     }

@@ -281,10 +281,10 @@ TransactionTestFrame::checkOperationSignatures(
 bool
 TransactionTestFrame::checkAllTransactionSignatures(
     SignatureChecker& signatureChecker, LedgerEntryWrapper const& sourceAccount,
-    uint32_t ledgerVersion) const
+    AbstractLedgerView const& ledgerView, uint32_t ledgerVersion) const
 {
     return mTransactionFrame->checkAllTransactionSignatures(
-        signatureChecker, sourceAccount, ledgerVersion);
+        signatureChecker, sourceAccount, ledgerView, ledgerVersion);
 }
 
 Hash const&
