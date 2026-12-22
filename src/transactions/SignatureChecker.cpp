@@ -226,34 +226,47 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         return true;
     }
 
-    verified =
-        verifyAll(signers[SIGNER_KEY_TYPE_ED25519],
-                  [&](size_t i, Signer const& signerKey) {
-                      auto const* sig = legacyAt(i);
-#ifdef CAP_0091_KEYED_SIGNATURES
-                      if (!sig)
-                      {
-                          // Keyed signature: matches only a signer with exactly
-                          // its key, and is verified lazily, at most once per
-                          // checker.
-                          auto const& keyed = (*mV2Signatures)[i].ed25519();
-                          return keyed.ed25519 == signerKey.key.ed25519() &&
-                                 verifyKeyed(i);
-                      }
-#endif
-                      if (isOverVerificationBudget())
-                      {
-                          return false;
-                      }
-                      auto [valid, cacheLookupRes] = SignatureUtils::verify(
-                          *sig, signerKey.key, mContentsHash);
-                      updateTxSigCacheMetrics(cacheLookupRes);
-                      return valid;
-                  });
+    verified = verifyAll(signers[SIGNER_KEY_TYPE_ED25519],
+                         [&](size_t i, Signer const& signerKey) {
+                             auto const* sig = legacyAt(i);
+                             if (!sig || isOverVerificationBudget())
+                             {
+                                 return false;
+                             }
+                             auto [valid, cacheLookupRes] =
+                                 SignatureUtils::verify(*sig, signerKey.key,
+                                                        mContentsHash);
+                             updateTxSigCacheMetrics(cacheLookupRes);
+                             return valid;
+                         });
     if (verified)
     {
         return true;
     }
+
+#ifdef CAP_0091_KEYED_SIGNATURES
+    // Keyed signatures are tried after legacy ones, and only for signers that
+    // have not contributed yet (verifyAll removes those).
+    if (mV2Signatures)
+    {
+        verified =
+            verifyAll(signers[SIGNER_KEY_TYPE_ED25519],
+                      [&](size_t i, Signer const& signerKey) {
+                          auto const& v2 = (*mV2Signatures)[i];
+                          if (v2.type() != TX_SIGNATURE_ED25519)
+                          {
+                              return false;
+                          }
+                          auto const& keyed = v2.ed25519();
+                          return keyed.ed25519 == signerKey.key.ed25519() &&
+                                 verifyKeyed(i);
+                      });
+        if (verified)
+        {
+            return true;
+        }
+    }
+#endif
     if (isOverVerificationBudget())
     {
         return false;

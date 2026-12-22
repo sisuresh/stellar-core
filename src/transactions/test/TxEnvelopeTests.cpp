@@ -3805,6 +3805,18 @@ TEST_CASE("keyed signature checker", "[tx][signature]")
         // the keyed signature was not needed, so it is unused
         REQUIRE(!checker2.checkAllSignaturesUsed());
     }
+
+    SECTION("legacy signatures are tried before keyed ones")
+    {
+        auto bad = keyedSig(skA, contents);
+        bad.ed25519().signature[3] ^= 1;
+        auto sigs = makeSigs({bad, legacySig(skA, contents)});
+        SignatureChecker checker(protocol, contents, sigs);
+        lookups();
+        REQUIRE(checker.checkSignature({sA}, 1));
+        // only the legacy signature was verified
+        REQUIRE(lookups() == 1);
+    }
 }
 
 TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
