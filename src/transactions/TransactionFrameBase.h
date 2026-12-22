@@ -117,7 +117,8 @@ class TransactionFrameBase
 
     virtual bool checkSignature(SignatureChecker& signatureChecker,
                                 LedgerEntryWrapper const& account,
-                                int32_t neededWeight) const = 0;
+                                int32_t neededWeight,
+                                AbstractLedgerView const& ledgerView) const = 0;
 
     // Validate signatures for all operations in this transaction. Callers may
     // set `txResult` to `nullptr` if they don't need results (e.g. when

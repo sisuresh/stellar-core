@@ -3738,6 +3738,37 @@ TEST_CASE("populateSignatureCache tests", "[overlay]")
         REQUIRE(hits == 2);
     }
 
+#ifdef CAP_0091_KEYED_SIGNATURES
+    SECTION("Keyed signature")
+    {
+        auto v1 = txtest::transactionFromOperations(
+            *app, testAccountSk, testAccount.nextSequenceNumber(),
+            {txtest::payment(testAccountSk.getPublicKey(), PAYMENT_AMOUNT)});
+        TransactionEnvelope e(ENVELOPE_TYPE_TX_V2);
+        e.v2().tx = v1->getEnvelope().v1().tx;
+        TransactionSignature keyed(TX_SIGNATURE_ED25519);
+        keyed.ed25519().ed25519 = testAccountSk.getPublicKey().ed25519();
+        auto raw = testAccountSk.sign(v1->getContentsHash());
+        std::copy(raw.begin(), raw.end(), keyed.ed25519().signature.begin());
+        e.v2().signatures.push_back(keyed);
+        auto tx = TransactionTestFrame::fromTxFrame(
+            TransactionFrameBase::makeTransactionFromWire(app->getNetworkID(),
+                                                          e));
+
+        invokePopulateSignatureCache(tx);
+
+        uint64_t hits, misses;
+        PubKeyUtils::flushVerifySigCacheCounts(hits, misses);
+        REQUIRE(misses == 1);
+
+        tx->checkValid(app->getAppConnector(),
+                       *app->getLedgerManager().getLCLView(), 0, 0, 0);
+        PubKeyUtils::flushVerifySigCacheCounts(hits, misses);
+        REQUIRE(hits > 0);
+        REQUIRE(misses == 0);
+    }
+#endif
+
     SECTION("Signature cache invalidation after signer removal")
     {
         // Create an additional signer for this test

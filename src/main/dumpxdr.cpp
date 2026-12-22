@@ -452,21 +452,10 @@ signtxns(std::vector<TransactionEnvelope>& txEnvs, std::string netId,
 #ifdef CAP_0091_KEYED_SIGNATURES
         if (isV2)
         {
-            // V2 envelopes get a keyed Ed25519 signature scoped to every
-            // check of the transaction.
-            uint32_t numChecks =
-                txEnv.type() == ENVELOPE_TYPE_TX_V2
-                    ? static_cast<uint32_t>(txEnv.v2().tx.operations.size())
-                    : 0;
+            // V2 envelopes get an Ed25519 signature that names the full key.
             TransactionSignature sig(TX_SIGNATURE_ED25519);
             sig.ed25519().ed25519 = sk.getPublicKey().ed25519();
-            for (uint32_t bit = 0; bit <= numChecks; ++bit)
-            {
-                sig.ed25519().scope[bit / 8] |=
-                    static_cast<uint8_t>(1 << (bit % 8));
-            }
-            auto raw = sk.sign(scopedTxSignatureHash(
-                payload.networkId, payloadHash, sig.ed25519().scope));
+            auto raw = sk.sign(payloadHash);
             std::copy(raw.begin(), raw.end(), sig.ed25519().signature.begin());
             txbridge::getSignaturesV2(txEnv).emplace_back(std::move(sig));
         }

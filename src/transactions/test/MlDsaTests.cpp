@@ -55,39 +55,23 @@ makeKey(uint8_t seedBase)
     return key;
 }
 
-SignatureScope
-scopeOf(std::vector<uint32_t> const& bits)
-{
-    SignatureScope scope{};
-    for (auto bit : bits)
-    {
-        scope[bit / 8] |= static_cast<uint8_t>(1 << (bit % 8));
-    }
-    return scope;
-}
-
 TransactionSignature
-mlDsaSig(MlDsaTestKey const& key, Hash const& networkID, Hash const& txHash,
-         SignatureScope const& scope)
+mlDsaSig(MlDsaTestKey const& key, Hash const& txHash)
 {
     TransactionSignature sig(TX_SIGNATURE_ML_DSA_65);
     auto& s = sig.mlDsa65();
     s.keyID = key.keyID;
-    s.scope = scope;
-    auto msg = scopedTxSignatureHash(networkID, txHash, scope);
-    rust_bridge::ml_dsa_65_sign(key.seed.data(), msg.data(), msg.size(),
+    rust_bridge::ml_dsa_65_sign(key.seed.data(), txHash.data(), txHash.size(),
                                 s.signature.data());
     return sig;
 }
 
 TransactionSignature
-keyedSig(SecretKey const& sk, Hash const& networkID, Hash const& hash,
-         SignatureScope const& scope)
+keyedSig(SecretKey const& sk, Hash const& hash)
 {
     TransactionSignature sig(TX_SIGNATURE_ED25519);
     sig.ed25519().ed25519 = sk.getPublicKey().ed25519();
-    sig.ed25519().scope = scope;
-    auto raw = sk.sign(scopedTxSignatureHash(networkID, hash, scope));
+    auto raw = sk.sign(hash);
     std::copy(raw.begin(), raw.end(), sig.ed25519().signature.begin());
     return sig;
 }
@@ -295,42 +279,6 @@ signerWeight(Application& app, TestAccount& acc, SignerKey const& key)
 }
 } // namespace
 
-TEST_CASE("ML-DSA scoped signature preimage", "[tx][mldsa]")
-{
-    auto networkID = hexToBin256(
-        "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472");
-    REQUIRE(networkID == sha256("Test SDF Network ; September 2015"));
-    Hash txHash;
-    for (uint8_t i = 0; i < 32; ++i)
-    {
-        txHash[i] = i;
-    }
-
-    auto scope = scopeOf({0, 7, 8, 100});
-    REQUIRE(binToHex(scope) == "81010000000000000000000010000000");
-
-    HashIDPreimage preimage(ENVELOPE_TYPE_SCOPED_TX_SIGNATURE);
-    preimage.scopedTxSignature().networkID = networkID;
-    preimage.scopedTxSignature().txHash = txHash;
-    preimage.scopedTxSignature().scope = scope;
-    REQUIRE(binToHex(xdr::xdr_to_opaque(preimage)) ==
-            "0000000d" + binToHex(networkID) + binToHex(txHash) +
-                binToHex(scope));
-
-    REQUIRE(binToHex(scopedTxSignatureHash(networkID, txHash, scope)) ==
-            "2e8c768c0e0bf53d3237a2892dd085453eb2ffdc54339593ebf236883fcd2516");
-    REQUIRE(binToHex(scopedTxSignatureHash(networkID, txHash, scopeOf({0}))) ==
-            "b7946619e206a60e080bcb3ab5c265bab9b46e34f4baf656f5f340adcbfbe443");
-    REQUIRE(
-        binToHex(scopedTxSignatureHash(networkID, txHash, scopeOf({0, 1}))) ==
-        "5e1923b540117ece9cdd8c2cbb6882f509dc5134f441b6d90c9bcac3be1d4376");
-
-    REQUIRE(isScopeBitSet(scope, 0));
-    REQUIRE(isScopeBitSet(scope, 100));
-    REQUIRE(!isScopeBitSet(scope, 1));
-    REQUIRE(!isScopeBitSet(scope, 128));
-}
-
 TEST_CASE("ML-DSA-65 key and verification", "[tx][mldsa]")
 {
     auto key = makeKey(0);
@@ -348,21 +296,21 @@ TEST_CASE("ML-DSA-65 key and verification", "[tx][mldsa]")
     REQUIRE(hashKey.publicKeyHash().keyID == key.keyID);
 
     Hash msg = sha256("message");
-    TransactionSignature sig = mlDsaSig(key, msg, msg, scopeOf({0}));
-    auto signedMsg = scopedTxSignatureHash(msg, msg, scopeOf({0}));
+    TransactionSignature sig = mlDsaSig(key, msg);
     auto const& s = sig.mlDsa65().signature;
     REQUIRE(rust_bridge::verify_ml_dsa_65_signature(
-        key.publicKey.mlDsa65().data(), s.data(), signedMsg.data(),
-        signedMsg.size()));
+        key.publicKey.mlDsa65().data(), s.data(), msg.data(), msg.size()));
 
     auto bad = s;
     bad[100] ^= 1;
     REQUIRE(!rust_bridge::verify_ml_dsa_65_signature(
-        key.publicKey.mlDsa65().data(), bad.data(), signedMsg.data(),
-        signedMsg.size()));
+        key.publicKey.mlDsa65().data(), bad.data(), msg.data(), msg.size()));
     REQUIRE(!rust_bridge::verify_ml_dsa_65_signature(
-        makeKey(1).publicKey.mlDsa65().data(), s.data(), signedMsg.data(),
-        signedMsg.size()));
+        makeKey(1).publicKey.mlDsa65().data(), s.data(), msg.data(),
+        msg.size()));
+    Hash other = sha256("other");
+    REQUIRE(!rust_bridge::verify_ml_dsa_65_signature(
+        key.publicKey.mlDsa65().data(), s.data(), other.data(), other.size()));
 }
 
 TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
@@ -397,9 +345,8 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
         SECTION("ML-DSA signature is not supported")
         {
             auto v1 = a1.tx({payment(*root, 100)});
-            auto v2 = makeV2Tx(*app, v1,
-                               {mlDsaSig(key, networkID, v1->getContentsHash(),
-                                         scopeOf({0, 1}))});
+            auto v2 =
+                makeV2Tx(*app, v1, {mlDsaSig(key, v1->getContentsHash())});
             REQUIRE(validationCode(*app, v2) == txNOT_SUPPORTED);
             REQUIRE(directApplyResult(*app, v2).result.code() ==
                     txNOT_SUPPORTED);
@@ -700,115 +647,39 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
 
-            SECTION("scope covers all checks")
+            SECTION("valid signature")
             {
-                auto v2 = makeV2Tx(
-                    *app, v1, {mlDsaSig(key, networkID, h, scopeOf({0, 1}))});
+                auto v2 = makeV2Tx(*app, v1, {mlDsaSig(key, h)});
                 REQUIRE(validationCode(*app, v2) == txSUCCESS);
                 auto before = root->getBalance();
                 applyOk(*app, v2);
                 REQUIRE(root->getBalance() == before + 100);
             }
-            SECTION("operation bit missing")
-            {
-                auto v2 = makeV2Tx(*app, v1,
-                                   {mlDsaSig(key, networkID, h, scopeOf({0}))});
-                REQUIRE(validationCode(*app, v2) == txFAILED);
-                REQUIRE(opCode(v2->getResult(), 0) == opBAD_AUTH);
-                auto res = directApplyResult(*app, v2);
-                REQUIRE(res.result.code() == txFAILED);
-                REQUIRE(opCode(res, 0) == opBAD_AUTH);
-            }
-            SECTION("transaction bit missing")
-            {
-                auto v2 = makeV2Tx(*app, v1,
-                                   {mlDsaSig(key, networkID, h, scopeOf({1}))});
-                REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
-            }
-            SECTION("scope changed after signing")
-            {
-                auto sig = mlDsaSig(key, networkID, h, scopeOf({0}));
-                sig.mlDsa65().scope = scopeOf({0, 1});
-                REQUIRE(validationCode(*app, makeV2Tx(*app, v1, {sig})) ==
-                        txBAD_AUTH);
-            }
             SECTION("signature over another transaction")
             {
-                auto v2 = makeV2Tx(*app, v1,
-                                   {mlDsaSig(key, networkID, sha256("other"),
-                                             scopeOf({0, 1}))});
+                auto v2 = makeV2Tx(*app, v1, {mlDsaSig(key, sha256("other"))});
                 REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
+                REQUIRE(directApplyResult(*app, v2).result.code() ==
+                        txBAD_AUTH);
             }
             SECTION("corrupted signature")
             {
-                auto sig = mlDsaSig(key, networkID, h, scopeOf({0, 1}));
+                auto sig = mlDsaSig(key, h);
                 sig.mlDsa65().signature[50] ^= 1;
                 REQUIRE(validationCode(*app, makeV2Tx(*app, v1, {sig})) ==
                         txBAD_AUTH);
-            }
-            SECTION("scope validity is checked before anything else")
-            {
-                auto unknown = makeKey(7);
-                // wrong sequence number and a key that is not a signer
-                auto bad =
-                    a1.tx({payment(*root, 100)}, a1.nextSequenceNumber() + 10);
-                auto hb = bad->getContentsHash();
-                SECTION("empty scope")
-                {
-                    REQUIRE(validationCode(*app,
-                                           makeV2Tx(*app, v1,
-                                                    {mlDsaSig(key, networkID, h,
-                                                              scopeOf({}))})) ==
-                            txMALFORMED);
-                    REQUIRE(validationCode(
-                                *app, makeV2Tx(*app, bad,
-                                               {mlDsaSig(unknown, networkID, hb,
-                                                         scopeOf({}))})) ==
-                            txMALFORMED);
-                }
-                SECTION("bit past the last operation")
-                {
-                    REQUIRE(
-                        validationCode(
-                            *app, makeV2Tx(*app, v1,
-                                           {mlDsaSig(key, networkID, h,
-                                                     scopeOf({0, 1, 2}))})) ==
-                        txMALFORMED);
-                    REQUIRE(validationCode(
-                                *app, makeV2Tx(*app, bad,
-                                               {mlDsaSig(unknown, networkID, hb,
-                                                         scopeOf({0, 2}))})) ==
-                            txMALFORMED);
-                    REQUIRE(validationCode(
-                                *app, makeV2Tx(*app, v1,
-                                               {mlDsaSig(key, networkID, h,
-                                                         scopeOf({0, 7}))})) ==
-                            txMALFORMED);
-                }
-                SECTION("malformed scope fails at apply too")
-                {
-                    auto v2 = makeV2Tx(
-                        *app, v1,
-                        {mlDsaSig(key, networkID, h, scopeOf({0, 1, 2}))});
-                    REQUIRE(directApplyResult(*app, v2).result.code() ==
-                            txMALFORMED);
-                }
             }
             SECTION("unused ML-DSA signature")
             {
                 auto other = makeKey(9);
                 auto v2 =
-                    makeV2Tx(*app, v1,
-                             {mlDsaSig(key, networkID, h, scopeOf({0, 1})),
-                              mlDsaSig(other, networkID, h, scopeOf({0, 1}))});
+                    makeV2Tx(*app, v1, {mlDsaSig(key, h), mlDsaSig(other, h)});
                 REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
             }
             SECTION("keyed and legacy signatures do not satisfy ML-DSA signer")
             {
                 REQUIRE(validationCode(*app,
-                                       makeV2Tx(*app, v1,
-                                                {keyedSig(a1, networkID, h,
-                                                          scopeOf({0, 1}))})) ==
+                                       makeV2Tx(*app, v1, {keyedSig(a1, h)})) ==
                         txBAD_AUTH);
                 REQUIRE(validationCode(
                             *app, makeV2Tx(*app, v1, {legacySig(a1, h)})) ==
@@ -821,9 +692,7 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             auto v1 = a1.tx({setOptions(setSigner(fullKeySigner(key))),
                              payment(*root, 100)});
             auto h = v1->getContentsHash();
-            auto v2 = makeV2Tx(
-                *app, v1,
-                {legacySig(a1, h), mlDsaSig(key, networkID, h, scopeOf({2}))});
+            auto v2 = makeV2Tx(*app, v1, {legacySig(a1, h), mlDsaSig(key, h)});
             REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
         }
 
@@ -831,9 +700,8 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
         {
             a2.setOptions(setSigner(fullKeySigner(key)));
             auto v1 = a1.tx({payment(*root, 100)});
-            auto v2 = makeV2Tx(*app, v1,
-                               {mlDsaSig(key, networkID, v1->getContentsHash(),
-                                         scopeOf({0, 1}))});
+            auto v2 =
+                makeV2Tx(*app, v1, {mlDsaSig(key, v1->getContentsHash())});
             REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
         }
 
@@ -842,9 +710,7 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             a1.setOptions(setSigner(fullKeySigner(key)));
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
-            auto v2 = makeV2Tx(*app, v1,
-                               {keyedSig(a1, networkID, h, scopeOf({0, 1})),
-                                mlDsaSig(key, networkID, h, scopeOf({0, 1}))});
+            auto v2 = makeV2Tx(*app, v1, {keyedSig(a1, h), mlDsaSig(key, h)});
             REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
         }
 
@@ -854,9 +720,7 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                           setMedThreshold(2) | setHighThreshold(2));
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
-            auto v2 = makeV2Tx(*app, v1,
-                               {mlDsaSig(key, networkID, h, scopeOf({0, 1})),
-                                keyedSig(a1, networkID, h, scopeOf({0, 1}))});
+            auto v2 = makeV2Tx(*app, v1, {mlDsaSig(key, h), keyedSig(a1, h)});
             REQUIRE(validationCode(*app, v2) == txSUCCESS);
             applyOk(*app, v2);
         }
@@ -882,52 +746,9 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             auto v1 = a1.tx({payment(*root, 100), a2.op(payment(*root, 100))});
             auto h = v1->getContentsHash();
 
-            SECTION("scoped to the first account only")
-            {
-                auto v2 = makeV2Tx(
-                    *app, v1, {mlDsaSig(key, networkID, h, scopeOf({0, 1}))});
-                REQUIRE(validationCode(*app, v2) == txFAILED);
-                REQUIRE(opCode(v2->getResult(), 0) == opINNER);
-                REQUIRE(opCode(v2->getResult(), 1) == opBAD_AUTH);
-                auto res = directApplyResult(*app, v2);
-                REQUIRE(res.result.code() == txFAILED);
-                REQUIRE(opCode(res, 1) == opBAD_AUTH);
-            }
-            SECTION("scoped to both accounts")
-            {
-                auto v2 =
-                    makeV2Tx(*app, v1,
-                             {mlDsaSig(key, networkID, h, scopeOf({0, 1, 2}))});
-                REQUIRE(validationCode(*app, v2) == txSUCCESS);
-                applyOk(*app, v2);
-            }
-        }
-
-        SECTION("scope bits 0, 7, 8 and 100")
-        {
-            makeMlDsaOnly(a1, key);
-            std::vector<Operation> ops(100, payment(*root, 1));
-            auto v1 = a1.tx(ops);
-            auto h = v1->getContentsHash();
-            std::vector<uint32_t> rest;
-            for (uint32_t i = 1; i < 100; ++i)
-            {
-                if (i != 7 && i != 8)
-                {
-                    rest.push_back(i);
-                }
-            }
-            auto sig1 = mlDsaSig(key, networkID, h, scopeOf({0, 7, 8, 100}));
-            auto sig2 = mlDsaSig(key, networkID, h, scopeOf(rest));
-            auto v2 = makeV2Tx(*app, v1, {sig1, sig2});
+            auto v2 = makeV2Tx(*app, v1, {mlDsaSig(key, h)});
             REQUIRE(validationCode(*app, v2) == txSUCCESS);
             applyOk(*app, v2);
-
-            auto past = makeV2Tx(
-                *app, v1,
-                {mlDsaSig(key, networkID, h, scopeOf({0, 7, 8, 100, 101})),
-                 sig2});
-            REQUIRE(validationCode(*app, past) == txMALFORMED);
         }
 
         SECTION("fee bumps")
@@ -942,44 +763,27 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 {
                     auto fb = makeFeeBumpTx(feeSource, v1->getEnvelope());
                     auto tx = makeFeeBumpV2(
-                        *app, fb,
-                        {mlDsaSig(key, networkID, feeBumpHash(*app, fb),
-                                  scopeOf({0}))});
+                        *app, fb, {mlDsaSig(key, feeBumpHash(*app, fb))});
                     REQUIRE(validationCode(*app, tx) == txSUCCESS);
                     REQUIRE(applyResult(*app, tx).result.code() ==
                             txFEE_BUMP_INNER_SUCCESS);
                 }
                 SECTION("V2 inner")
                 {
-                    auto inner =
-                        makeV2Tx(*app, v1,
-                                 {keyedSig(a1, networkID, v1->getContentsHash(),
-                                           scopeOf({0, 1}))});
+                    auto inner = makeV2Tx(
+                        *app, v1, {keyedSig(a1, v1->getContentsHash())});
                     auto fb = makeFeeBumpTx(feeSource, inner->getEnvelope());
                     auto tx = makeFeeBumpV2(
-                        *app, fb,
-                        {mlDsaSig(key, networkID, feeBumpHash(*app, fb),
-                                  scopeOf({0}))});
+                        *app, fb, {mlDsaSig(key, feeBumpHash(*app, fb))});
                     REQUIRE(validationCode(*app, tx) == txSUCCESS);
                     REQUIRE(applyResult(*app, tx).result.code() ==
                             txFEE_BUMP_INNER_SUCCESS);
-                }
-                SECTION("bit past check 0")
-                {
-                    auto fb = makeFeeBumpTx(feeSource, v1->getEnvelope());
-                    auto tx = makeFeeBumpV2(
-                        *app, fb,
-                        {mlDsaSig(key, networkID, feeBumpHash(*app, fb),
-                                  scopeOf({0, 1}))});
-                    REQUIRE(validationCode(*app, tx) == txMALFORMED);
                 }
                 SECTION("signed over the inner hash")
                 {
                     auto fb = makeFeeBumpTx(feeSource, v1->getEnvelope());
                     auto tx = makeFeeBumpV2(
-                        *app, fb,
-                        {mlDsaSig(key, networkID, v1->getContentsHash(),
-                                  scopeOf({0}))});
+                        *app, fb, {mlDsaSig(key, v1->getContentsHash())});
                     REQUIRE(validationCode(*app, tx) == txBAD_AUTH);
                 }
             }
@@ -988,8 +792,7 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 makeMlDsaOnly(a1, key);
                 auto v1b = a1.tx({payment(*root, 100)});
                 auto hb = v1b->getContentsHash();
-                auto inner = makeV2Tx(
-                    *app, v1b, {mlDsaSig(key, networkID, hb, scopeOf({0, 1}))});
+                auto inner = makeV2Tx(*app, v1b, {mlDsaSig(key, hb)});
                 auto fees = root->create("fees", amount);
                 SECTION("legacy outer")
                 {
@@ -1003,25 +806,25 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 {
                     auto fb = makeFeeBumpTx(fees, inner->getEnvelope());
                     auto tx = makeFeeBumpV2(
-                        *app, fb,
-                        {keyedSig(fees, networkID, feeBumpHash(*app, fb),
-                                  scopeOf({0}))});
+                        *app, fb, {keyedSig(fees, feeBumpHash(*app, fb))});
                     REQUIRE(validationCode(*app, tx) == txSUCCESS);
                     REQUIRE(applyResult(*app, tx).result.code() ==
                             txFEE_BUMP_INNER_SUCCESS);
                 }
-                SECTION("inner bit past the last operation")
+                SECTION("ML-DSA outer by the same key")
                 {
-                    auto badInner = makeV2Tx(
-                        *app, v1b,
-                        {mlDsaSig(key, networkID, hb, scopeOf({0, 1, 2}))});
-                    auto fb = makeFeeBumpTx(fees, badInner->getEnvelope());
-                    auto tx = makeLegacyFeeBump(*app, fb, fees);
-                    REQUIRE(validationCode(*app, tx) ==
-                            txFEE_BUMP_INNER_FAILED);
-                    REQUIRE(tx->getResult()
-                                .result.innerResultPair()
-                                .result.result.code() == txMALFORMED);
+                    auto fb = makeFeeBumpTx(feeSource, inner->getEnvelope());
+                    auto tx = makeFeeBumpV2(
+                        *app, fb, {mlDsaSig(key, feeBumpHash(*app, fb))});
+                    REQUIRE(validationCode(*app, tx) == txSUCCESS);
+                    REQUIRE(applyResult(*app, tx).result.code() ==
+                            txFEE_BUMP_INNER_SUCCESS);
+                }
+                SECTION("inner signature reused as the outer one")
+                {
+                    auto fb = makeFeeBumpTx(feeSource, inner->getEnvelope());
+                    auto tx = makeFeeBumpV2(*app, fb, {mlDsaSig(key, hb)});
+                    REQUIRE(validationCode(*app, tx) == txBAD_AUTH);
                 }
             }
         }
@@ -1043,26 +846,14 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 }
                 return sigs;
             };
-            auto sigs =
-                makeSigs({mlDsaSig(key, networkID, h, scopeOf({0, 1}))});
+            auto sigs = makeSigs({mlDsaSig(key, h)});
 
             SECTION("verified once across checks")
             {
                 SignatureChecker checker(protocol, h, sigs);
+                for (int i = 0; i < 3; ++i)
                 {
-                    SignatureChecker::CheckScope scope(checker, 0, *lcl,
-                                                       networkID);
-                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
-                }
-                {
-                    SignatureChecker::CheckScope scope(checker, 1, *lcl,
-                                                       networkID);
-                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
-                }
-                {
-                    SignatureChecker::CheckScope scope(checker, 2, *lcl,
-                                                       networkID);
-                    REQUIRE(!checker.checkSignature(signers, 1, &a1ID));
+                    REQUIRE(checker.checkSignature(signers, 1, &a1ID, &*lcl));
                 }
                 REQUIRE(checker.checkAllSignaturesUsed());
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 1);
@@ -1070,70 +861,54 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             }
             SECTION("one key listed by two accounts is read and verified once")
             {
-                auto both =
-                    makeSigs({mlDsaSig(key, networkID, h, scopeOf({1, 2}))});
-                SignatureChecker checker(protocol, h, both);
-                {
-                    SignatureChecker::CheckScope scope(checker, 1, *lcl,
-                                                       networkID);
-                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
-                }
-                {
-                    SignatureChecker::CheckScope scope(checker, 2, *lcl,
-                                                       networkID);
-                    REQUIRE(checker.checkSignature(signers, 1, &a2ID));
-                }
+                SignatureChecker checker(protocol, h, sigs);
+                REQUIRE(checker.checkSignature(signers, 1, &a1ID, &*lcl));
+                REQUIRE(checker.checkSignature(signers, 1, &a2ID, &*lcl));
+                REQUIRE(checker.checkAllSignaturesUsed());
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 1);
                 REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 1);
             }
             SECTION("two signatures by one key read it once")
             {
-                auto two =
-                    makeSigs({mlDsaSig(key, networkID, h, scopeOf({0})),
-                              mlDsaSig(key, networkID, h, scopeOf({1}))});
+                auto bad = mlDsaSig(key, h);
+                bad.mlDsa65().signature[50] ^= 1;
+                auto two = makeSigs({bad, mlDsaSig(key, h)});
                 SignatureChecker checker(protocol, h, two);
-                for (uint32_t i : {0u, 1u})
-                {
-                    SignatureChecker::CheckScope scope(checker, i, *lcl,
-                                                       networkID);
-                    REQUIRE(checker.checkSignature(signers, 1, &a1ID));
-                }
-                REQUIRE(checker.checkAllSignaturesUsed());
+                REQUIRE(checker.checkSignature(signers, 1, &a1ID, &*lcl));
+                REQUIRE(!checker.checkAllSignaturesUsed());
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 2);
                 REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 1);
             }
             SECTION("not verified without a matching signer")
             {
                 SignatureChecker checker(protocol, h, sigs);
-                SignatureChecker::CheckScope scope(checker, 0, *lcl, networkID);
                 REQUIRE(!checker.checkSignature(
                     {hashSigner(makeKey(3)),
                      Signer{KeyUtils::convertKey<SignerKey>(a1.getPublicKey()),
                             1}},
-                    1, &a1ID));
+                    1, &a1ID, &*lcl));
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 0);
                 REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 0);
                 REQUIRE(!checker.checkAllSignaturesUsed());
             }
-            SECTION("not considered outside a check")
+            SECTION("not considered without a ledger view")
             {
                 SignatureChecker checker(protocol, h, sigs);
                 REQUIRE(!checker.checkSignature(signers, 1, &a1ID));
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 0);
+                REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 0);
             }
             SECTION("not considered without the account")
             {
                 SignatureChecker checker(protocol, h, sigs);
-                SignatureChecker::CheckScope scope(checker, 0, *lcl, networkID);
-                REQUIRE(!checker.checkSignature(signers, 1));
+                REQUIRE(!checker.checkSignature(signers, 1, nullptr, &*lcl));
                 REQUIRE(checker.getSignerPublicKeyLoadsForTesting() == 0);
             }
             SECTION("not considered when skipped")
             {
                 SignatureChecker checker(protocol, h, sigs);
                 checker.skipMlDsaSignatures();
-                SignatureChecker::CheckScope scope(checker, 0, *lcl, networkID);
-                REQUIRE(!checker.checkSignature(signers, 1, &a1ID));
+                REQUIRE(!checker.checkSignature(signers, 1, &a1ID, &*lcl));
                 REQUIRE(checker.getMlDsaVerificationsForTesting() == 0);
             }
         }
@@ -1147,9 +922,8 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             resources.writeBytes = 3'000;
             auto v1 = createUploadWasmTx(*app, a1, 1000,
                                          DEFAULT_TEST_RESOURCE_FEE, resources);
-            auto v2 = makeV2Tx(*app, v1,
-                               {mlDsaSig(key, networkID, v1->getContentsHash(),
-                                         scopeOf({0, 1}))});
+            auto v2 =
+                makeV2Tx(*app, v1, {mlDsaSig(key, v1->getContentsHash())});
             REQUIRE(validationCode(*app, v2) == txSUCCESS);
             applyOk(*app, v2);
         }

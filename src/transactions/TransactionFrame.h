@@ -281,8 +281,8 @@ class TransactionFrame : public TransactionFrameBase
                            bool applying) const override;
 
     bool checkSignature(SignatureChecker& signatureChecker,
-                        LedgerEntryWrapper const& account,
-                        int32_t neededWeight) const override;
+                        LedgerEntryWrapper const& account, int32_t neededWeight,
+                        AbstractLedgerView const& ledgerView) const override;
 
     bool checkSignatureNoAccount(SignatureChecker& signatureChecker,
                                  AccountID const& accountID) const;

@@ -263,10 +263,11 @@ TransactionTestFrame::getFee(LedgerHeader const& header,
 bool
 TransactionTestFrame::checkSignature(SignatureChecker& signatureChecker,
                                      LedgerEntryWrapper const& account,
-                                     int32_t neededWeight) const
+                                     int32_t neededWeight,
+                                     AbstractLedgerView const& ledgerView) const
 {
     return mTransactionFrame->checkSignature(signatureChecker, account,
-                                             neededWeight);
+                                             neededWeight, ledgerView);
 }
 
 bool

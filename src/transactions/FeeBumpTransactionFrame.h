@@ -30,8 +30,8 @@ class FeeBumpTransactionFrame : public TransactionFrameBase
     mutable Hash mFullHash;
 
     bool checkSignature(SignatureChecker& signatureChecker,
-                        LedgerEntryWrapper const& account,
-                        int32_t neededWeight) const override;
+                        LedgerEntryWrapper const& account, int32_t neededWeight,
+                        AbstractLedgerView const& ledgerView) const override;
 
     bool checkOperationSignatures(
         SignatureChecker& signatureChecker,

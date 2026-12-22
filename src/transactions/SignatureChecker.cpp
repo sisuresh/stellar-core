@@ -89,24 +89,6 @@ SignatureChecker::SignatureChecker(uint32_t protocolVersion,
     mUsedSignatures.resize(numSignatures());
 }
 
-SignatureChecker::CheckScope::CheckScope(SignatureChecker& checker,
-                                         uint32_t checkIndex,
-                                         AbstractLedgerView const& ledgerView,
-                                         Hash const& networkID)
-    : mChecker(checker)
-{
-    releaseAssert(!mChecker.mLedgerView);
-    mChecker.mCheckIndex = checkIndex;
-    mChecker.mLedgerView = &ledgerView;
-    mChecker.mNetworkID = &networkID;
-}
-
-SignatureChecker::CheckScope::~CheckScope()
-{
-    mChecker.mLedgerView = nullptr;
-    mChecker.mNetworkID = nullptr;
-}
-
 void
 SignatureChecker::skipMlDsaSignatures()
 {
@@ -138,13 +120,11 @@ SignatureChecker::verifyKeyed(size_t i)
         // Not memoized: the budget is never replenished, so this stays false.
         return false;
     }
-    releaseAssert(mNetworkID);
     auto const& keyed = (*mV2Signatures)[i].ed25519();
     PublicKey pubKey;
     pubKey.ed25519() = keyed.ed25519;
     Signature sig(keyed.signature.begin(), keyed.signature.end());
-    auto msg = scopedTxSignatureHash(*mNetworkID, mContentsHash, keyed.scope);
-    auto res = PubKeyUtils::verifySig(pubKey, sig, msg);
+    auto res = PubKeyUtils::verifySig(pubKey, sig, mContentsHash);
     // The signature has a fixed size, so a lookup always happens and this
     // counts exactly once against the budget, hit or miss.
     updateTxSigCacheMetrics(res.cacheResult);
@@ -158,21 +138,21 @@ SignatureChecker::verifyKeyed(size_t i)
 // per-transaction budget and no verification cache yet, and its cost is not
 // reflected in fees. Both are open in the CAP.
 bool
-SignatureChecker::verifyMlDsa(size_t i, AccountID const& accountID)
+SignatureChecker::verifyMlDsa(size_t i, AccountID const& accountID,
+                              AbstractLedgerView const& ledgerView)
 {
     auto& result = mKeyedResults.at(i);
     if (result != KeyedResult::UNKNOWN)
     {
         return result == KeyedResult::VALID;
     }
-    releaseAssert(mLedgerView && mNetworkID);
     auto const& sig = (*mV2Signatures)[i].mlDsa65();
     auto it = mSignerPublicKeys.find(sig.keyID);
     if (it == mSignerPublicKeys.end())
     {
         ++mSignerPublicKeyLoads;
         if (auto entry =
-                mLedgerView->load(signerPublicKeyKey(accountID, sig.keyID)))
+                ledgerView.load(signerPublicKeyKey(accountID, sig.keyID)))
         {
             it = mSignerPublicKeys
                      .emplace(sig.keyID,
@@ -187,10 +167,9 @@ SignatureChecker::verifyMlDsa(size_t i, AccountID const& accountID)
         isSignerPublicKeyValid(it->second))
     {
         ++mMlDsaVerifications;
-        auto msg = scopedTxSignatureHash(*mNetworkID, mContentsHash, sig.scope);
         valid = rust_bridge::verify_ml_dsa_65_signature(
-            it->second.mlDsa65().data(), sig.signature.data(), msg.data(),
-            msg.size());
+            it->second.mlDsa65().data(), sig.signature.data(),
+            mContentsHash.data(), mContentsHash.size());
     }
     result = valid ? KeyedResult::VALID : KeyedResult::INVALID;
     return valid;
@@ -206,7 +185,8 @@ SignatureChecker::isOverVerificationBudget() const
 
 bool
 SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
-                                 int neededWeight, AccountID const* accountID)
+                                 int neededWeight, AccountID const* accountID,
+                                 AbstractLedgerView const* ledgerView)
 {
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
     return true;
@@ -288,15 +268,9 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         return false;
     };
 
-#ifdef CAP_0091_KEYED_SIGNATURES
-    auto inScope = [&](SignatureScope const& scope) {
-        return mLedgerView && isScopeBitSet(scope, mCheckIndex);
-    };
-#endif
 #ifdef CAP_0092_ML_DSA_SIGNATURES
     auto verifyMlDsaSigners = [&] {
-        if (!mV2Signatures || !mLedgerView || mSkipMlDsaSignatures ||
-            !accountID)
+        if (!mV2Signatures || mSkipMlDsaSignatures || !accountID || !ledgerView)
         {
             return false;
         }
@@ -309,10 +283,9 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
                              }
                              auto const& mlDsa = sig.mlDsa65();
                              auto const& hash = signerKey.key.publicKeyHash();
-                             return inScope(mlDsa.scope) &&
-                                    hash.type == SIGNER_PUBLIC_KEY_ML_DSA_65 &&
+                             return hash.type == SIGNER_PUBLIC_KEY_ML_DSA_65 &&
                                     mlDsa.keyID == hash.keyID &&
-                                    verifyMlDsa(i, *accountID);
+                                    verifyMlDsa(i, *accountID, *ledgerView);
                          });
     };
 #endif
@@ -349,7 +322,7 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
 #ifdef CAP_0091_KEYED_SIGNATURES
     // Keyed signatures are tried after legacy ones, and only for signers that
     // have not contributed yet (verifyAll removes those).
-    if (mV2Signatures && mLedgerView)
+    if (mV2Signatures)
     {
         verified =
             verifyAll(signers[SIGNER_KEY_TYPE_ED25519],
@@ -360,8 +333,7 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
                               return false;
                           }
                           auto const& keyed = v2.ed25519();
-                          return inScope(keyed.scope) &&
-                                 keyed.ed25519 == signerKey.key.ed25519() &&
+                          return keyed.ed25519 == signerKey.key.ed25519() &&
                                  verifyKeyed(i);
                       });
         if (verified)

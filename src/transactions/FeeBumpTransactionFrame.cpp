@@ -253,9 +253,9 @@ FeeBumpTransactionFrame::processPostTxSetApply(
 }
 
 bool
-FeeBumpTransactionFrame::checkSignature(SignatureChecker& signatureChecker,
-                                        LedgerEntryWrapper const& account,
-                                        int32_t neededWeight) const
+FeeBumpTransactionFrame::checkSignature(
+    SignatureChecker& signatureChecker, LedgerEntryWrapper const& account,
+    int32_t neededWeight, AbstractLedgerView const& ledgerView) const
 {
     auto& acc = account.current().data.account();
     std::vector<Signer> signers;
@@ -267,7 +267,7 @@ FeeBumpTransactionFrame::checkSignature(SignatureChecker& signatureChecker,
     signers.insert(signers.end(), acc.signers.begin(), acc.signers.end());
 
     return signatureChecker.checkSignature(signers, neededWeight,
-                                           &acc.accountID);
+                                           &acc.accountID, &ledgerView);
 }
 
 bool
@@ -290,11 +290,10 @@ FeeBumpTransactionFrame::checkAllTransactionSignatures(
         return false;
     }
 
-    SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
-                                            mNetworkID);
     return checkSignature(
         signatureChecker, feeSource,
-        feeSource.current().data.account().thresholds[THRESHOLD_LOW]);
+        feeSource.current().data.account().thresholds[THRESHOLD_LOW],
+        ledgerView);
 }
 
 MutableTxResultPtr
@@ -425,24 +424,14 @@ FeeBumpTransactionFrame::commonValidPreSeqNum(
         return std::nullopt;
     }
 #endif
-#ifdef CAP_0091_KEYED_SIGNATURES
-    if (mEnvelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2)
-    {
-        auto const& sigs = mEnvelope.feeBumpV2().signatures;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        if (hasMlDsaSignature(sigs) &&
-            protocolVersionIsBefore(header.current().ledgerVersion,
-                                    ML_DSA_PROTOCOL_VERSION))
-        {
-            txResult.setError(txNOT_SUPPORTED);
-            return std::nullopt;
-        }
-#endif
-        if (!signatureScopesAreValid(sigs, 0))
-        {
-            txResult.setError(txMALFORMED);
-            return std::nullopt;
-        }
+    if (mEnvelope.type() == ENVELOPE_TYPE_TX_FEE_BUMP_V2 &&
+        hasMlDsaSignature(mEnvelope.feeBumpV2().signatures) &&
+        protocolVersionIsBefore(header.current().ledgerVersion,
+                                ML_DSA_PROTOCOL_VERSION))
+    {
+        txResult.setError(txNOT_SUPPORTED);
+        return std::nullopt;
     }
 #endif
     auto inclusionFee = getInclusionFee();

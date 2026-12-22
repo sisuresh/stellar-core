@@ -73,17 +73,6 @@ LedgerKey claimableBalanceKey(ClaimableBalanceID const& balanceID);
 LedgerKey liquidityPoolKey(PoolID const& poolID);
 LedgerKey poolShareTrustLineKey(AccountID const& accountID,
                                 PoolID const& poolID);
-#ifdef CAP_0091_KEYED_SIGNATURES
-// SHA-256 of the ENVELOPE_TYPE_SCOPED_TX_SIGNATURE HashIDPreimage: the message
-// a scoped signature with `scope` signs for the transaction `txHash`.
-Hash scopedTxSignatureHash(Hash const& networkID, Hash const& txHash,
-                           SignatureScope const& scope);
-bool isScopeBitSet(SignatureScope const& scope, uint32_t bit);
-// True if every scoped signature in `sigs` selects at least one check and
-// none above `maxCheck`.
-bool signatureScopesAreValid(xdr::xvector<TransactionSignature, 20> const& sigs,
-                             uint32_t maxCheck);
-#endif
 #ifdef CAP_0092_ML_DSA_SIGNATURES
 constexpr size_t ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
 LedgerKey signerPublicKeyKey(AccountID const& accountID, Hash const& keyID);

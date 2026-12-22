@@ -123,8 +123,8 @@ class TransactionTestFrame : public TransactionFrameBase
                    bool applying) const override;
 
     bool checkSignature(SignatureChecker& signatureChecker,
-                        LedgerEntryWrapper const& account,
-                        int32_t neededWeight) const override;
+                        LedgerEntryWrapper const& account, int32_t neededWeight,
+                        AbstractLedgerView const& ledgerView) const override;
 
     bool checkOperationSignatures(
         SignatureChecker& signatureChecker,

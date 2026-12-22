@@ -22,19 +22,6 @@ class AbstractLedgerView;
 class SignatureChecker
 {
   public:
-    // Marks the checkSignature calls made during its lifetime as authorization
-    // check `checkIndex` (0 for the transaction or fee source, i + 1 for
-    // operation i) against `ledgerView`. Scoped signatures (keyed Ed25519 and
-    // ML-DSA) are only considered inside one.
-    class CheckScope
-    {
-        SignatureChecker& mChecker;
-
-      public:
-        CheckScope(SignatureChecker& checker, uint32_t checkIndex,
-                   AbstractLedgerView const& ledgerView, Hash const& networkID);
-        ~CheckScope();
-    };
     // Never consider ML-DSA signatures. For passes whose results are
     // discarded.
     void skipMlDsaSignatures();
@@ -59,12 +46,14 @@ class SignatureChecker
                               Hash const& contentsHash,
                               TransactionEnvelope const& envelope,
                               bool isOverlayValidation = false);
-    // `accountID` owns `signersV`; without it, SIGNER_KEY_TYPE_PUBLIC_KEY_HASH
-    // signers are not considered.
+    // `accountID` owns `signersV` and `ledgerView` holds its SIGNER_PUBLIC_KEY
+    // entries; without both, SIGNER_KEY_TYPE_PUBLIC_KEY_HASH signers are not
+    // considered.
 #ifdef BUILD_TESTS
     virtual bool checkSignature(std::vector<Signer> const& signersV,
                                 int32_t neededWeight,
-                                AccountID const* accountID = nullptr);
+                                AccountID const* accountID = nullptr,
+                                AbstractLedgerView const* ledgerView = nullptr);
     virtual bool checkAllSignaturesUsed() const;
     virtual ~SignatureChecker() = default;
 
@@ -75,7 +64,8 @@ class SignatureChecker
 #else
     bool checkSignature(std::vector<Signer> const& signersV,
                         int32_t neededWeight,
-                        AccountID const* accountID = nullptr);
+                        AccountID const* accountID = nullptr,
+                        AbstractLedgerView const* ledgerView = nullptr);
     bool checkAllSignaturesUsed() const;
 
     // Do not record signature cache metrics for this instance. This should be
@@ -119,9 +109,6 @@ class SignatureChecker
 #endif
     bool mTrackCacheMetrics{true};
 
-    uint32_t mCheckIndex{0};
-    AbstractLedgerView const* mLedgerView{nullptr};
-    Hash const* mNetworkID{nullptr};
     bool mSkipMlDsaSignatures{false};
 
     // Whether this checker enforces TX_ED25519_VERIFY_BUDGET.
@@ -147,9 +134,9 @@ class SignatureChecker
 #endif
 #ifdef CAP_0092_ML_DSA_SIGNATURES
     // Verifies (at most once) ML-DSA signature `i` against the key entry of
-    // `accountID` in the current check's ledger view. Not counted against the
-    // budget.
-    bool verifyMlDsa(size_t i, AccountID const& accountID);
+    // `accountID` in `ledgerView`. Not counted against the budget.
+    bool verifyMlDsa(size_t i, AccountID const& accountID,
+                     AbstractLedgerView const& ledgerView);
     // Keys read so far, by key ID.
     std::map<Hash, SignerPublicKey> mSignerPublicKeys;
     uint32_t mMlDsaVerifications{0};
@@ -195,8 +182,8 @@ class AlwaysValidSignatureChecker : public SignatureChecker
     }
 
     bool
-    checkSignature(std::vector<Signer> const&, int32_t,
-                   AccountID const*) override
+    checkSignature(std::vector<Signer> const&, int32_t, AccountID const*,
+                   AbstractLedgerView const*) override
     {
         return true;
     }

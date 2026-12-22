@@ -463,7 +463,8 @@ TransactionFrame::getFee(LedgerHeader const& header,
 bool
 TransactionFrame::checkSignature(SignatureChecker& signatureChecker,
                                  LedgerEntryWrapper const& account,
-                                 int32_t neededWeight) const
+                                 int32_t neededWeight,
+                                 AbstractLedgerView const& ledgerView) const
 {
     ZoneScoped;
     auto& acc = account.current().data.account();
@@ -476,7 +477,7 @@ TransactionFrame::checkSignature(SignatureChecker& signatureChecker,
     signers.insert(signers.end(), acc.signers.begin(), acc.signers.end());
 
     return signatureChecker.checkSignature(signers, neededWeight,
-                                           &acc.accountID);
+                                           &acc.accountID, &ledgerView);
 }
 
 bool
@@ -528,9 +529,6 @@ TransactionFrame::checkOperationSignatures(
     {
         auto const& op = mOperations[i];
         auto opResult = txResult ? &txResult->getOpResultAt(i) : nullptr;
-        SignatureChecker::CheckScope checkScope(signatureChecker,
-                                                static_cast<uint32_t>(i + 1),
-                                                ledgerView, mNetworkID);
         if (!op->checkSignature(signatureChecker, ledgerView, header, opResult,
                                 /*forApply=*/false))
         {
@@ -551,20 +549,14 @@ TransactionFrame::checkAllTransactionSignatures(
         return false;
     }
 
+    if (!checkSignature(
+            signatureChecker, sourceAccount,
+            sourceAccount.current().data.account().thresholds[THRESHOLD_LOW],
+            ledgerView))
     {
-        SignatureChecker::CheckScope checkScope(signatureChecker, 0, ledgerView,
-                                                mNetworkID);
-        if (!checkSignature(signatureChecker, sourceAccount,
-                            sourceAccount.current()
-                                .data.account()
-                                .thresholds[THRESHOLD_LOW]))
-        {
-            return false;
-        }
+        return false;
     }
 
-    // Extra signers are checked outside any CheckScope so that only legacy
-    // signatures can satisfy them.
     if (protocolVersionStartsFrom(ledgerVersion, ProtocolVersion::V_19) &&
         !checkExtraSigners(signatureChecker))
     {
@@ -1312,24 +1304,13 @@ TransactionFrame::commonValidPreSeqNum(
         return std::nullopt;
     }
 #endif
-#ifdef CAP_0091_KEYED_SIGNATURES
-    if (mEnvelope.type() == ENVELOPE_TYPE_TX_V2)
-    {
-        auto const& sigs = mEnvelope.v2().signatures;
 #ifdef CAP_0092_ML_DSA_SIGNATURES
-        if (hasMlDsaSignature(sigs) &&
-            protocolVersionIsBefore(ledgerVersion, ML_DSA_PROTOCOL_VERSION))
-        {
-            txResult.setInnermostError(txNOT_SUPPORTED);
-            return std::nullopt;
-        }
-#endif
-        if (!signatureScopesAreValid(sigs,
-                                     static_cast<uint32_t>(getNumOperations())))
-        {
-            txResult.setInnermostError(txMALFORMED);
-            return std::nullopt;
-        }
+    if (mEnvelope.type() == ENVELOPE_TYPE_TX_V2 &&
+        hasMlDsaSignature(mEnvelope.v2().signatures) &&
+        protocolVersionIsBefore(ledgerVersion, ML_DSA_PROTOCOL_VERSION))
+    {
+        txResult.setInnermostError(txNOT_SUPPORTED);
+        return std::nullopt;
     }
 #endif
 
@@ -1968,9 +1949,6 @@ TransactionFrame::checkValidWithOptionallyChargedFee(
     {
         auto const& op = mOperations[i];
         auto& opResult = txResult.getOpResultAt(i);
-        SignatureChecker::CheckScope checkScope(signatureChecker,
-                                                static_cast<uint32_t>(i + 1),
-                                                ledgerView, mNetworkID);
 
         if (!op->checkValid(app, signatureChecker, ledgerView,
                             /*forApply=*/false, opResult, diagnosticEvents) ||

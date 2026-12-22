@@ -242,7 +242,7 @@ OperationFrame::checkSignature(SignatureChecker& signatureChecker,
         auto neededThreshold =
             getNeededThreshold(sourceAccount, getThresholdLevel());
         if (!mParentTx.checkSignature(signatureChecker, sourceAccount,
-                                      neededThreshold))
+                                      neededThreshold, ledgerView))
         {
             if (res)
             {

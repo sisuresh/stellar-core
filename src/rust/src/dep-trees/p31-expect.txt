@@ -281,7 +281,7 @@ soroban-env-host v31.0.0 (src/rust/soroban/p31/soroban-env-host)
 │   │   │   ├── itoa v1.0.6
 │   │   │   ├── ryu v1.0.13
 │   │   │   └── serde v1.0.192 (*)
-│   │   ├── stellar-xdr v30.0.0 (https://github.com/sisuresh/rs-stellar-xdr?rev=e9055dd22785fd0d29ec63a40ca5da0a74b87ab5#e9055dd2)
+│   │   ├── stellar-xdr v30.0.0 (https://github.com/sisuresh/rs-stellar-xdr?rev=6613be4497847f121c08ef38187a21fda4e1a7ea#6613be44)
 │   │   │   ├── escape-bytes v0.1.1
 │   │   │   ├── ethnum v1.5.3
 │   │   │   ├── hex v0.4.3
@@ -315,7 +315,7 @@ soroban-env-host v31.0.0 (src/rust/soroban/p31/soroban-env-host)
 │   │   └── wasmparser-nostd v0.100.2
 │   │       └── indexmap-nostd v0.4.0
 │   ├── static_assertions v1.1.0
-│   ├── stellar-xdr v30.0.0 (https://github.com/sisuresh/rs-stellar-xdr?rev=e9055dd22785fd0d29ec63a40ca5da0a74b87ab5#e9055dd2)
+│   ├── stellar-xdr v30.0.0 (https://github.com/sisuresh/rs-stellar-xdr?rev=6613be4497847f121c08ef38187a21fda4e1a7ea#6613be44)
 │   │   ├── base64 v0.22.1
 │   │   ├── escape-bytes v0.1.1
 │   │   ├── ethnum v1.5.3
