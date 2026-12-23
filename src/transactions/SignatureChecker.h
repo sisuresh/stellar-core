@@ -10,6 +10,7 @@
 #include "xdr/Stellar-types.h"
 
 #include <atomic>
+#include <optional>
 #include <set>
 #include <stdint.h>
 #include <vector>
@@ -25,9 +26,10 @@ class SignatureChecker
         xdr::xvector<DecoratedSignature, 20> const& signatures,
         bool isOverlayValidation = false);
 #ifdef CAP_0091_KEYED_SIGNATURES
-    // Same, but for V2 envelopes: each signature is either a legacy
-    // DecoratedSignature (matched by hint) or an Ed25519 signature naming the
-    // full public key of its signer (verified at most once per checker).
+    // Same, but for V2 envelopes: each signature is either an Ed25519 signature
+    // naming the full public key of its signer (verified at most once per
+    // checker) or the preimage of a HashX signer. Signed-payload signers cannot
+    // be satisfied.
     explicit SignatureChecker(
         uint32_t protocolVersion, Hash const& contentsHash,
         xdr::xvector<TransactionSignature, 20> const& signatures,
@@ -76,7 +78,7 @@ class SignatureChecker
     Hash const& mContentsHash;
     // Exactly one of these is non-null. The pointed-to vectors are owned by the
     // envelope and must outlive the checker.
-    xdr::xvector<DecoratedSignature, 20> const* mLegacySignatures{nullptr};
+    xdr::xvector<DecoratedSignature, 20> const* mDecoratedSignatures{nullptr};
 #ifdef CAP_0091_KEYED_SIGNATURES
     xdr::xvector<TransactionSignature, 20> const* mV2Signatures{nullptr};
 #endif
@@ -102,6 +104,11 @@ class SignatureChecker
     // Verifies (at most once) keyed signature `i` and returns whether it is
     // valid. Counts once against the verification budget.
     bool verifyKeyed(size_t i);
+
+    // Memoized SHA-256 of each TX_SIGNATURE_HASH_X preimage, indexed like the
+    // signature vector.
+    std::vector<std::optional<Hash>> mPreimageHashes;
+    Hash const& getPreimageHash(size_t i);
 #endif
 
     // Number of ed25519 verifications performed by this checker

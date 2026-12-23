@@ -27,7 +27,7 @@ SignatureChecker::SignatureChecker(
     bool isOverlayValidation)
     : mProtocolVersion{protocolVersion}
     , mContentsHash{contentsHash}
-    , mLegacySignatures{&signatures}
+    , mDecoratedSignatures{&signatures}
     , mEnforceVerifyBudget{
           isOverlayValidation ||
           protocolVersionStartsFrom(protocolVersion,
@@ -51,6 +51,7 @@ SignatureChecker::SignatureChecker(
 {
     mUsedSignatures.resize(signatures.size());
     mKeyedResults.resize(signatures.size(), KeyedResult::UNKNOWN);
+    mPreimageHashes.resize(signatures.size());
 }
 
 static bool
@@ -77,11 +78,12 @@ SignatureChecker::SignatureChecker(uint32_t protocolVersion,
     {
         mV2Signatures = &txbridge::getSignaturesV2(envelope);
         mKeyedResults.resize(mV2Signatures->size(), KeyedResult::UNKNOWN);
+        mPreimageHashes.resize(mV2Signatures->size());
     }
     else
 #endif
     {
-        mLegacySignatures = &txbridge::getSignatures(envelope);
+        mDecoratedSignatures = &txbridge::getSignatures(envelope);
     }
     mUsedSignatures.resize(numSignatures());
 }
@@ -90,10 +92,10 @@ size_t
 SignatureChecker::numSignatures() const
 {
 #ifdef CAP_0091_KEYED_SIGNATURES
-    return mLegacySignatures ? mLegacySignatures->size()
-                             : mV2Signatures->size();
+    return mDecoratedSignatures ? mDecoratedSignatures->size()
+                                : mV2Signatures->size();
 #else
-    return mLegacySignatures->size();
+    return mDecoratedSignatures->size();
 #endif
 }
 
@@ -121,6 +123,17 @@ SignatureChecker::verifyKeyed(size_t i)
     updateTxSigCacheMetrics(res.cacheResult);
     result = res.valid ? KeyedResult::VALID : KeyedResult::INVALID;
     return res.valid;
+}
+
+Hash const&
+SignatureChecker::getPreimageHash(size_t i)
+{
+    auto& hash = mPreimageHashes.at(i);
+    if (!hash)
+    {
+        hash = sha256((*mV2Signatures)[i].preimage());
+    }
+    return *hash;
 }
 #endif
 
@@ -172,19 +185,6 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         }
     }
 
-    // Returns the legacy signature at index i, or nullptr if it is a keyed
-    // (TX_SIGNATURE_ED25519) signature.
-    auto legacyAt = [&](size_t i) -> DecoratedSignature const* {
-#ifdef CAP_0091_KEYED_SIGNATURES
-        if (mV2Signatures)
-        {
-            auto const& sig = (*mV2Signatures)[i];
-            return sig.type() == TX_SIGNATURE_LEGACY ? &sig.legacy() : nullptr;
-        }
-#endif
-        return &(*mLegacySignatures)[i];
-    };
-
     using VerifyT = std::function<bool(size_t, Signer const&)>;
     auto verifyAll = [&](std::vector<Signer>& signers, VerifyT verify) {
         for (size_t i = 0; i < numSignatures(); i++)
@@ -215,82 +215,71 @@ SignatureChecker::checkSignature(std::vector<Signer> const& signersV,
         return false;
     };
 
-    auto verified = verifyAll(signers[SIGNER_KEY_TYPE_HASH_X],
-                              [&](size_t i, Signer const& signerKey) {
-                                  auto const* sig = legacyAt(i);
-                                  return sig && SignatureUtils::verifyHashX(
-                                                    *sig, signerKey.key);
-                              });
-    if (verified)
-    {
-        return true;
-    }
-
-    verified = verifyAll(signers[SIGNER_KEY_TYPE_ED25519],
-                         [&](size_t i, Signer const& signerKey) {
-                             auto const* sig = legacyAt(i);
-                             if (!sig || isOverVerificationBudget())
-                             {
-                                 return false;
-                             }
-                             auto [valid, cacheLookupRes] =
-                                 SignatureUtils::verify(*sig, signerKey.key,
-                                                        mContentsHash);
-                             updateTxSigCacheMetrics(cacheLookupRes);
-                             return valid;
-                         });
-    if (verified)
-    {
-        return true;
-    }
-
+    auto verified = verifyAll(
+        signers[SIGNER_KEY_TYPE_HASH_X], [&](size_t i, Signer const& signer) {
 #ifdef CAP_0091_KEYED_SIGNATURES
-    // Keyed signatures are tried after legacy ones, and only for signers that
-    // have not contributed yet (verifyAll removes those).
-    if (mV2Signatures)
-    {
-        verified =
-            verifyAll(signers[SIGNER_KEY_TYPE_ED25519],
-                      [&](size_t i, Signer const& signerKey) {
-                          auto const& v2 = (*mV2Signatures)[i];
-                          if (v2.type() != TX_SIGNATURE_ED25519)
-                          {
-                              return false;
-                          }
-                          auto const& keyed = v2.ed25519();
-                          return keyed.ed25519 == signerKey.key.ed25519() &&
-                                 verifyKeyed(i);
-                      });
-        if (verified)
-        {
-            return true;
-        }
-    }
+            if (mV2Signatures)
+            {
+                return (*mV2Signatures)[i].type() == TX_SIGNATURE_HASH_X &&
+                       getPreimageHash(i) == signer.key.hashX();
+            }
 #endif
+            return SignatureUtils::verifyHashX((*mDecoratedSignatures)[i],
+                                               signer.key);
+        });
+    if (verified)
+    {
+        return true;
+    }
+
+    verified = verifyAll(
+        signers[SIGNER_KEY_TYPE_ED25519], [&](size_t i, Signer const& signer) {
+#ifdef CAP_0091_KEYED_SIGNATURES
+            if (mV2Signatures)
+            {
+                auto const& sig = (*mV2Signatures)[i];
+                return sig.type() == TX_SIGNATURE_ED25519 &&
+                       sig.ed25519().ed25519 == signer.key.ed25519() &&
+                       verifyKeyed(i);
+            }
+#endif
+            if (isOverVerificationBudget())
+            {
+                return false;
+            }
+            auto [valid, cacheLookupRes] = SignatureUtils::verify(
+                (*mDecoratedSignatures)[i], signer.key, mContentsHash);
+            updateTxSigCacheMetrics(cacheLookupRes);
+            return valid;
+        });
+    if (verified)
+    {
+        return true;
+    }
     if (isOverVerificationBudget())
     {
         return false;
     }
 
-    verified = verifyAll(signers[SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD],
-                         [&](size_t i, Signer const& signerKey) {
-                             auto const* sig = legacyAt(i);
-                             if (!sig || isOverVerificationBudget())
-                             {
-                                 return false;
-                             }
-                             auto [valid, cacheLookupRes] =
-                                 SignatureUtils::verifyEd25519SignedPayload(
-                                     *sig, signerKey.key);
-                             updateTxSigCacheMetrics(cacheLookupRes);
-                             return valid;
-                         });
-    if (verified)
+#ifdef CAP_0091_KEYED_SIGNATURES
+    if (mV2Signatures)
     {
-        return true;
+        // V2 envelopes have no signature type for signed payloads.
+        return false;
     }
-
-    return false;
+#endif
+    return verifyAll(signers[SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD],
+                     [&](size_t i, Signer const& signer) {
+                         if (isOverVerificationBudget())
+                         {
+                             return false;
+                         }
+                         auto [valid, cacheLookupRes] =
+                             SignatureUtils::verifyEd25519SignedPayload(
+                                 (*mDecoratedSignatures)[i], signer.key);
+                         updateTxSigCacheMetrics(cacheLookupRes);
+                         return valid;
+                     });
 }
 
 bool

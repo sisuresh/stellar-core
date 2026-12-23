@@ -3535,19 +3535,44 @@ keyedSig(SecretKey const& sk, Hash const& hash)
 }
 
 TransactionSignature
-legacySig(SecretKey const& sk, Hash const& hash)
+hashXSig(std::string const& preimage)
 {
-    TransactionSignature sig(TX_SIGNATURE_LEGACY);
-    sig.legacy() = SignatureUtils::sign(sk, hash);
+    TransactionSignature sig(TX_SIGNATURE_HASH_X);
+    sig.preimage().assign(preimage.begin(), preimage.end());
     return sig;
 }
 
+// Converts a V1 Ed25519 signature by `pk` to its V2 form.
 TransactionSignature
-legacySigHashX(std::string const& preimage)
+toKeyed(DecoratedSignature const& decorated, PublicKey const& pk)
 {
-    TransactionSignature sig(TX_SIGNATURE_LEGACY);
-    sig.legacy() = SignatureUtils::signHashX(preimage);
+    TransactionSignature sig(TX_SIGNATURE_ED25519);
+    sig.ed25519().ed25519 = pk.ed25519();
+    REQUIRE(decorated.signature.size() == sig.ed25519().signature.size());
+    std::copy(decorated.signature.begin(), decorated.signature.end(),
+              sig.ed25519().signature.begin());
     return sig;
+}
+
+// A signature by `sk` for the signed-payload signer (sk, payload).
+DecoratedSignature
+signedPayloadSig(SecretKey const& sk, SignerKey const& signer)
+{
+    auto const& payload = signer.ed25519SignedPayload();
+    DecoratedSignature sig;
+    sig.signature = sk.sign(payload.payload);
+    sig.hint = SignatureUtils::getSignedPayloadHint(payload);
+    return sig;
+}
+
+SignerKey
+signedPayloadSigner(PublicKey const& pk)
+{
+    SignerKey k;
+    k.type(SIGNER_KEY_TYPE_ED25519_SIGNED_PAYLOAD);
+    k.ed25519SignedPayload().ed25519 = pk.ed25519();
+    k.ed25519SignedPayload().payload = {'p', 'a', 'y'};
+    return k;
 }
 
 SignerKey
@@ -3591,8 +3616,7 @@ makeV2Tx(Application& app, TransactionTestFramePtr const& v1,
 
 TransactionEnvelope
 makeFeeBumpEnvelope(Application& app, TestAccount& feeSource,
-                    TransactionEnvelope const& inner, bool outerV2,
-                    bool keyedOuterSig = true)
+                    TransactionEnvelope const& inner, bool outerV2)
 {
     FeeBumpTransaction fb;
     fb.feeSource = toMuxedAccount(feeSource);
@@ -3614,8 +3638,7 @@ makeFeeBumpEnvelope(Application& app, TestAccount& feeSource,
         TransactionEnvelope e(ENVELOPE_TYPE_TX_FEE_BUMP_V2);
         e.feeBumpV2().tx = fb;
         e.feeBumpV2().signatures.push_back(
-            keyedOuterSig ? keyedSig(feeSource.getSecretKey(), hash)
-                          : legacySig(feeSource.getSecretKey(), hash));
+            keyedSig(feeSource.getSecretKey(), hash));
         return e;
     }
     TransactionEnvelope e(ENVELOPE_TYPE_TX_FEE_BUMP);
@@ -3683,10 +3706,11 @@ TEST_CASE("keyed signature checker", "[tx][signature]")
         std::vector<Signer> signers{collide, sA};
 
         lookups();
-        auto legacy = makeSigs({legacySig(skA, contents)});
-        SignatureChecker legacyChecker(protocol, contents, legacy);
-        REQUIRE(legacyChecker.checkSignature(signers, 1));
-        // legacy matching tries both signers whose hint matches
+        xdr::xvector<DecoratedSignature, 20> decorated;
+        decorated.push_back(SignatureUtils::sign(skA, contents));
+        SignatureChecker hintChecker(protocol, contents, decorated);
+        REQUIRE(hintChecker.checkSignature(signers, 1));
+        // matching by hint tries both signers
         REQUIRE(lookups() == 2);
 
         auto keyed = makeSigs({keyedSig(skA, contents)});
@@ -3773,10 +3797,10 @@ TEST_CASE("keyed signature checker", "[tx][signature]")
         REQUIRE(lookups() == 0);
     }
 
-    SECTION("legacy hash-x and keyed signatures share one threshold")
+    SECTION("hash-x and keyed signatures share one threshold")
     {
         Signer hashX{SignerKeyUtils::hashXKey("x"), 1};
-        auto sigs = makeSigs({legacySigHashX("x"), keyedSig(skA, contents)});
+        auto sigs = makeSigs({keyedSig(skA, contents), hashXSig("x")});
         SignatureChecker checker(protocol, contents, sigs);
         REQUIRE(!checker.checkSignature({hashX}, 2));
         // (hashX alone is not enough, but the signature was used)
@@ -3784,38 +3808,87 @@ TEST_CASE("keyed signature checker", "[tx][signature]")
         REQUIRE(checker.checkAllSignaturesUsed());
     }
 
-    SECTION("mixed legacy and keyed signatures reach a threshold")
+    SECTION("hash-x preimages")
     {
-        auto sigs =
-            makeSigs({legacySig(skA, contents), keyedSig(skB, contents)});
-        SignatureChecker checker(protocol, contents, sigs);
-        REQUIRE(checker.checkSignature({sA, sB}, 2));
-        REQUIRE(checker.checkAllSignaturesUsed());
+        std::string const longest(64, 'x');
+        for (std::string const& x : {std::string(), std::string("x"), longest})
+        {
+            Signer hashX{SignerKeyUtils::hashXKey(x), 1};
+            auto sigs = makeSigs({hashXSig(x)});
+            SignatureChecker checker(protocol, contents, sigs);
+            lookups();
+            REQUIRE(checker.checkSignature({hashX}, 1));
+            // it stays usable for later checks
+            REQUIRE(checker.checkSignature({hashX}, 1));
+            REQUIRE(checker.checkAllSignaturesUsed());
+            // and is not an Ed25519 verification
+            REQUIRE(lookups() == 0);
+        }
     }
 
-    SECTION("a signer counts once even with legacy and keyed signatures")
+    SECTION("wrong hash-x preimage")
     {
-        auto sigs =
-            makeSigs({legacySig(skA, contents), keyedSig(skA, contents)});
+        Signer hashX{SignerKeyUtils::hashXKey("x"), 1};
+        auto sigs = makeSigs({hashXSig("y")});
         SignatureChecker checker(protocol, contents, sigs);
-        REQUIRE(!checker.checkSignature({sA}, 2));
-
-        SignatureChecker checker2(protocol, contents, sigs);
-        REQUIRE(checker2.checkSignature({sA}, 1));
-        // the keyed signature was not needed, so it is unused
-        REQUIRE(!checker2.checkAllSignaturesUsed());
+        REQUIRE(!checker.checkSignature({hashX, sA}, 1));
+        REQUIRE(!checker.checkAllSignaturesUsed());
     }
 
-    SECTION("legacy signatures are tried before keyed ones")
+    SECTION("a preimage only satisfies hash-x signers")
+    {
+        // the pre-auth and Ed25519 signers have the preimage's hash as key
+        Signer preAuth{SignerKeyUtils::hashXKey("x"), 1};
+        preAuth.key.type(SIGNER_KEY_TYPE_PRE_AUTH_TX);
+        preAuth.key.preAuthTx() = sha256("x");
+        Signer ed = sA;
+        ed.key.ed25519() = sha256("x");
+        auto sigs = makeSigs({hashXSig("x")});
+        SignatureChecker checker(protocol, contents, sigs);
+        REQUIRE(!checker.checkSignature({preAuth, ed}, 1));
+        REQUIRE(!checker.checkAllSignaturesUsed());
+    }
+
+    SECTION("signed-payload signers are only satisfied in V1 envelopes")
+    {
+        auto key = signedPayloadSigner(skA.getPublicKey());
+        Signer payload{key, 1};
+        auto decorated = signedPayloadSig(skA, key);
+        xdr::xvector<DecoratedSignature, 20> v1Sigs;
+        v1Sigs.push_back(decorated);
+        SignatureChecker v1Checker(protocol, contents, v1Sigs);
+        REQUIRE(v1Checker.checkSignature({payload}, 1));
+        REQUIRE(v1Checker.checkAllSignaturesUsed());
+
+        auto sigs = makeSigs({toKeyed(decorated, skA.getPublicKey())});
+        SignatureChecker v2Checker(protocol, contents, sigs);
+        lookups();
+        REQUIRE(!v2Checker.checkSignature({payload}, 1));
+        REQUIRE(!v2Checker.checkAllSignaturesUsed());
+        REQUIRE(lookups() == 0);
+    }
+
+    SECTION("keyed signatures are tried in envelope order")
     {
         auto bad = keyedSig(skA, contents);
         bad.ed25519().signature[3] ^= 1;
-        auto sigs = makeSigs({bad, legacySig(skA, contents)});
+        auto sigs =
+            makeSigs({bad, keyedSig(skA, contents), keyedSig(skA, contents)});
         SignatureChecker checker(protocol, contents, sigs);
         lookups();
         REQUIRE(checker.checkSignature({sA}, 1));
-        // only the legacy signature was verified
-        REQUIRE(lookups() == 1);
+        // the third one was not needed
+        REQUIRE(lookups() == 2);
+        REQUIRE(!checker.checkAllSignaturesUsed());
+    }
+
+    SECTION("a signer counts once even with two signatures")
+    {
+        auto sigs =
+            makeSigs({keyedSig(skA, contents), keyedSig(skA, contents)});
+        SignatureChecker checker(protocol, contents, sigs);
+        REQUIRE(!checker.checkSignature({sA}, 2));
+        REQUIRE(!checker.checkAllSignaturesUsed());
     }
 }
 
@@ -3851,7 +3924,7 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
                 makeFeeBumpEnvelope(*app, feeSource, v1->getEnvelope(), true));
             REQUIRE(validationCode(*app, fb) == txNOT_SUPPORTED);
         }
-        SECTION("V1 and legacy fee bump are unaffected")
+        SECTION("V1 envelopes are unaffected")
         {
             auto feeSource = root->create("feeSource", amount);
             auto fb = wrapEnvelope(
@@ -3880,11 +3953,13 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
             REQUIRE(balanceOf(*app, *root) > before);
         }
 
-        SECTION("legacy arm in a V2 envelope")
+        SECTION("V1 signature converted to a keyed one")
         {
             auto v1 = a1.tx({payment(*root, 100)});
-            auto v2 =
-                makeV2Tx(*app, v1, {legacySig(a1, v1->getContentsHash())});
+            auto const& sigs = v1->getEnvelope().v1().signatures;
+            REQUIRE(sigs.size() == 1);
+            auto v2 = makeV2Tx(*app, v1, {toKeyed(sigs[0], a1.getPublicKey())});
+            REQUIRE(validationCode(*app, v2) == txSUCCESS);
             REQUIRE(applyCode(*app, v2) == txSUCCESS);
         }
 
@@ -3944,7 +4019,7 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
             REQUIRE(applyCode(*app, v2) == txSUCCESS);
         }
 
-        SECTION("multisig with mixed legacy and keyed signatures")
+        SECTION("multisig")
         {
             auto s1 = SecretKey::pseudoRandomForTesting();
             a1.setOptions(
@@ -3953,43 +4028,121 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
 
-            SECTION("legacy master + keyed second signer")
+            SECTION("master and second signer")
             {
                 auto v2 =
-                    makeV2Tx(*app, v1, {legacySig(a1, h), keyedSig(s1, h)});
+                    makeV2Tx(*app, v1, {keyedSig(s1, h), keyedSig(a1, h)});
                 REQUIRE(validationCode(*app, v2) == txSUCCESS);
             }
-            SECTION("keyed master + legacy second signer")
+            SECTION("same signer twice does not count twice")
             {
                 auto v2 =
-                    makeV2Tx(*app, v1, {keyedSig(a1, h), legacySig(s1, h)});
-                REQUIRE(validationCode(*app, v2) == txSUCCESS);
-            }
-            SECTION("same signer legacy and keyed does not count twice")
-            {
-                auto v2 =
-                    makeV2Tx(*app, v1, {legacySig(a1, h), keyedSig(a1, h)});
+                    makeV2Tx(*app, v1, {keyedSig(a1, h), keyedSig(a1, h)});
                 REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
             }
         }
 
-        SECTION("same signer supplying both legacy and keyed is extra")
+        SECTION("second signature by the same signer is extra")
         {
             auto v1 = a1.tx({payment(*root, 100)});
             auto h = v1->getContentsHash();
-            auto v2 = makeV2Tx(*app, v1, {legacySig(a1, h), keyedSig(a1, h)});
+            auto v2 = makeV2Tx(*app, v1, {keyedSig(a1, h), keyedSig(a1, h)});
             REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
         }
 
-        SECTION("hash-x signer through the legacy arm")
+        SECTION("hash-x account signer")
         {
             a1.setOptions(
                 setSigner(Signer{SignerKeyUtils::hashXKey("hashx"), 1}) |
                 setMasterWeight(0));
             auto v1 = a1.tx({payment(*root, 100)});
-            auto v2 = makeV2Tx(*app, v1, {legacySigHashX("hashx")});
-            REQUIRE(validationCode(*app, v2) == txSUCCESS);
-            REQUIRE(applyCode(*app, v2) == txSUCCESS);
+            SECTION("right preimage")
+            {
+                auto v2 = makeV2Tx(*app, v1, {hashXSig("hashx")});
+                REQUIRE(validationCode(*app, v2) == txSUCCESS);
+                REQUIRE(applyCode(*app, v2) == txSUCCESS);
+            }
+            SECTION("wrong preimage")
+            {
+                auto v2 = makeV2Tx(*app, v1, {hashXSig("hashy")});
+                REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
+            }
+            SECTION("unused preimage")
+            {
+                auto v2 =
+                    makeV2Tx(*app, v1, {hashXSig("hashx"), hashXSig("hashy")});
+                REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
+            }
+        }
+
+        SECTION("extra signers")
+        {
+            auto s1 = SecretKey::pseudoRandomForTesting();
+            auto withExtraSigner = [&](SignerKey const& key) {
+                PreconditionsV2 cond;
+                cond.extraSigners.push_back(key);
+                return transactionFromOperationsV1(
+                    *app, a1, a1.nextSequenceNumber(), {payment(*root, 100)},
+                    100, cond);
+            };
+            SECTION("Ed25519")
+            {
+                auto v1 = withExtraSigner(ed25519Signer(s1.getPublicKey()));
+                auto h = v1->getContentsHash();
+                auto missing = makeV2Tx(*app, v1, {keyedSig(a1, h)});
+                REQUIRE(validationCode(*app, missing) == txBAD_AUTH);
+                auto v2 =
+                    makeV2Tx(*app, v1, {keyedSig(a1, h), keyedSig(s1, h)});
+                REQUIRE(validationCode(*app, v2) == txSUCCESS);
+                REQUIRE(applyCode(*app, v2) == txSUCCESS);
+            }
+            SECTION("hash-x")
+            {
+                auto v1 = withExtraSigner(SignerKeyUtils::hashXKey("extra"));
+                auto h = v1->getContentsHash();
+                auto wrong =
+                    makeV2Tx(*app, v1, {keyedSig(a1, h), hashXSig("other")});
+                REQUIRE(validationCode(*app, wrong) == txBAD_AUTH);
+                auto v2 =
+                    makeV2Tx(*app, v1, {keyedSig(a1, h), hashXSig("extra")});
+                REQUIRE(validationCode(*app, v2) == txSUCCESS);
+                REQUIRE(applyCode(*app, v2) == txSUCCESS);
+            }
+            SECTION("signed payload is only satisfied in a V1 envelope")
+            {
+                auto key = signedPayloadSigner(s1.getPublicKey());
+                auto v1 = withExtraSigner(key);
+                auto h = v1->getContentsHash();
+                auto sig = signedPayloadSig(s1, key);
+                auto v2 = makeV2Tx(
+                    *app, v1,
+                    {keyedSig(a1, h), toKeyed(sig, s1.getPublicKey())});
+                REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
+
+                txbridge::getSignatures(v1).push_back(sig);
+                REQUIRE(validationCode(*app, v1) == txSUCCESS);
+                REQUIRE(applyCode(*app, v1) == txSUCCESS);
+            }
+        }
+
+        SECTION("signed-payload account signer is only satisfied in a V1 "
+                "envelope")
+        {
+            auto s1 = SecretKey::pseudoRandomForTesting();
+            auto key = signedPayloadSigner(s1.getPublicKey());
+            addSignerBypassingSetOptions(*app, a1, Signer{key, 1});
+            a1.setOptions(setMasterWeight(0));
+
+            auto v1 = a1.tx({payment(*root, 100)});
+            auto sig = signedPayloadSig(s1, key);
+            auto v2 = makeV2Tx(*app, v1, {toKeyed(sig, s1.getPublicKey())});
+            REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
+
+            auto& sigs = txbridge::getSignatures(v1);
+            sigs.clear();
+            sigs.push_back(sig);
+            REQUIRE(validationCode(*app, v1) == txSUCCESS);
+            REQUIRE(applyCode(*app, v1) == txSUCCESS);
         }
 
         SECTION("pre-auth signer with no signatures")
@@ -4015,14 +4168,14 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
             auto h = v1->getContentsHash();
             auto v2 = makeV2Tx(*app, v1, {keyedSig(a1, h)});
 
-            SECTION("legacy outer, V1 inner")
+            SECTION("V1 outer, V1 inner")
             {
                 auto fb = wrapEnvelope(
                     *app, makeFeeBumpEnvelope(*app, feeSource,
                                               v1->getEnvelope(), false));
                 REQUIRE(applyCode(*app, fb) == txFEE_BUMP_INNER_SUCCESS);
             }
-            SECTION("legacy outer, V2 inner")
+            SECTION("V1 outer, V2 inner")
             {
                 auto fb = wrapEnvelope(
                     *app, makeFeeBumpEnvelope(*app, feeSource,
@@ -4044,19 +4197,26 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
                     *app, makeFeeBumpEnvelope(*app, feeSource,
                                               v2->getEnvelope(), true));
                 REQUIRE(validationCode(*app, fb) == txSUCCESS);
-                // same contents hash as the legacy fee bump of the same body
-                auto legacyFb = wrapEnvelope(
+                // same contents hash as the V1 fee bump of the same body
+                auto v1Fb = wrapEnvelope(
                     *app, makeFeeBumpEnvelope(*app, feeSource,
                                               v2->getEnvelope(), false));
-                REQUIRE(fb->getContentsHash() == legacyFb->getContentsHash());
+                REQUIRE(fb->getContentsHash() == v1Fb->getContentsHash());
                 REQUIRE(applyCode(*app, fb) == txFEE_BUMP_INNER_SUCCESS);
             }
-            SECTION("V2 outer with legacy arm signature")
+            SECTION("V2 outer, hash-x fee source")
             {
-                auto fb = wrapEnvelope(
-                    *app, makeFeeBumpEnvelope(*app, feeSource,
-                                              v2->getEnvelope(), true, false));
+                feeSource.setOptions(
+                    setSigner(Signer{SignerKeyUtils::hashXKey("fee"), 1}) |
+                    setMasterWeight(0));
+                auto e = makeFeeBumpEnvelope(*app, feeSource, v2->getEnvelope(),
+                                             true);
+                REQUIRE(validationCode(*app, wrapEnvelope(*app, e)) ==
+                        txBAD_AUTH);
+                e.feeBumpV2().signatures[0] = hashXSig("fee");
+                auto fb = wrapEnvelope(*app, e);
                 REQUIRE(validationCode(*app, fb) == txSUCCESS);
+                REQUIRE(applyCode(*app, fb) == txFEE_BUMP_INNER_SUCCESS);
             }
             SECTION("V2 outer, inner signature missing")
             {

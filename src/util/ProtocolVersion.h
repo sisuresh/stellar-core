@@ -96,8 +96,8 @@ constexpr ProtocolVersion MS_CLOSE_TIME_PROTOCOL_VERSION =
 
 // Starting from this protocol, transactions may use the V2 envelope formats
 // (ENVELOPE_TYPE_TX_V2 / ENVELOPE_TYPE_TX_FEE_BUMP_V2) carrying
-// TransactionSignatures, including Ed25519 signatures that name the full
-// signer key, and SetOptions can no longer add signed-payload signers.
+// TransactionSignatures (Ed25519 signatures that name the full signer key, and
+// HashX preimages), and SetOptions can no longer add signed-payload signers.
 constexpr ProtocolVersion TX_SIGNATURE_V2_PROTOCOL_VERSION =
     ProtocolVersion::V_31;
 
