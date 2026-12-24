@@ -8,6 +8,7 @@
 #include "crypto/KeyUtils.h"
 #include "crypto/SHA.h"
 #include "crypto/SignerKey.h"
+#include "crypto/SignerKeyUtils.h"
 #include "ledger/ImmutableLedgerView.h"
 #include "ledger/LedgerManager.h"
 #include "ledger/LedgerTxn.h"
@@ -77,10 +78,10 @@ keyedSig(SecretKey const& sk, Hash const& hash)
 }
 
 TransactionSignature
-legacySig(SecretKey const& sk, Hash const& hash)
+hashXSig(std::string const& preimage)
 {
-    TransactionSignature sig(TX_SIGNATURE_LEGACY);
-    sig.legacy() = SignatureUtils::sign(sk, hash);
+    TransactionSignature sig(TX_SIGNATURE_HASH_X);
+    sig.preimage().assign(preimage.begin(), preimage.end());
     return sig;
 }
 
@@ -167,8 +168,8 @@ makeFeeBumpV2(Application& app, FeeBumpTransaction const& fb,
 }
 
 TransactionTestFramePtr
-makeLegacyFeeBump(Application& app, FeeBumpTransaction const& fb,
-                  SecretKey const& sk)
+makeFeeBumpV1(Application& app, FeeBumpTransaction const& fb,
+              SecretKey const& sk)
 {
     TransactionEnvelope e(ENVELOPE_TYPE_TX_FEE_BUMP);
     e.feeBump().tx = fb;
@@ -676,14 +677,15 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                     makeV2Tx(*app, v1, {mlDsaSig(key, h), mlDsaSig(other, h)});
                 REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
             }
-            SECTION("keyed and legacy signatures do not satisfy ML-DSA signer")
+            SECTION(
+                "Ed25519 and hash-x signatures do not satisfy ML-DSA signer")
             {
                 REQUIRE(validationCode(*app,
                                        makeV2Tx(*app, v1, {keyedSig(a1, h)})) ==
                         txBAD_AUTH);
-                REQUIRE(validationCode(
-                            *app, makeV2Tx(*app, v1, {legacySig(a1, h)})) ==
-                        txBAD_AUTH);
+                REQUIRE(
+                    validationCode(*app, makeV2Tx(*app, v1, {hashXSig("x")})) ==
+                    txBAD_AUTH);
             }
         }
 
@@ -692,7 +694,7 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             auto v1 = a1.tx({setOptions(setSigner(fullKeySigner(key))),
                              payment(*root, 100)});
             auto h = v1->getContentsHash();
-            auto v2 = makeV2Tx(*app, v1, {legacySig(a1, h), mlDsaSig(key, h)});
+            auto v2 = makeV2Tx(*app, v1, {keyedSig(a1, h), mlDsaSig(key, h)});
             REQUIRE(validationCode(*app, v2) == txBAD_AUTH_EXTRA);
         }
 
@@ -723,6 +725,21 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
             auto v2 = makeV2Tx(*app, v1, {mlDsaSig(key, h), keyedSig(a1, h)});
             REQUIRE(validationCode(*app, v2) == txSUCCESS);
             applyOk(*app, v2);
+        }
+
+        SECTION("ML-DSA and hash-x signers together meet the threshold")
+        {
+            a1.setOptions(setSigner(fullKeySigner(key)));
+            a1.setOptions(setSigner(Signer{SignerKeyUtils::hashXKey("x"), 1}) |
+                          setMasterWeight(0) | setLowThreshold(2) |
+                          setMedThreshold(2) | setHighThreshold(2));
+            auto v1 = a1.tx({payment(*root, 100)});
+            auto h = v1->getContentsHash();
+            auto one = makeV2Tx(*app, v1, {mlDsaSig(key, h)});
+            REQUIRE(validationCode(*app, one) == txBAD_AUTH);
+            auto both = makeV2Tx(*app, v1, {mlDsaSig(key, h), hashXSig("x")});
+            REQUIRE(validationCode(*app, both) == txSUCCESS);
+            applyOk(*app, both);
         }
 
         SECTION("ML-DSA signer keys as extra signers are malformed")
@@ -794,10 +811,10 @@ TEST_CASE_VERSIONS("ML-DSA signers and signatures", "[tx][mldsa]")
                 auto hb = v1b->getContentsHash();
                 auto inner = makeV2Tx(*app, v1b, {mlDsaSig(key, hb)});
                 auto fees = root->create("fees", amount);
-                SECTION("legacy outer")
+                SECTION("V1 outer")
                 {
                     auto fb = makeFeeBumpTx(fees, inner->getEnvelope());
-                    auto tx = makeLegacyFeeBump(*app, fb, fees);
+                    auto tx = makeFeeBumpV1(*app, fb, fees);
                     REQUIRE(validationCode(*app, tx) == txSUCCESS);
                     REQUIRE(applyResult(*app, tx).result.code() ==
                             txFEE_BUMP_INNER_SUCCESS);
