@@ -4125,26 +4125,6 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
             }
         }
 
-        SECTION("signed-payload account signer is only satisfied in a V1 "
-                "envelope")
-        {
-            auto s1 = SecretKey::pseudoRandomForTesting();
-            auto key = signedPayloadSigner(s1.getPublicKey());
-            addSignerBypassingSetOptions(*app, a1, Signer{key, 1});
-            a1.setOptions(setMasterWeight(0));
-
-            auto v1 = a1.tx({payment(*root, 100)});
-            auto sig = signedPayloadSig(s1, key);
-            auto v2 = makeV2Tx(*app, v1, {toKeyed(sig, s1.getPublicKey())});
-            REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
-
-            auto& sigs = txbridge::getSignatures(v1);
-            sigs.clear();
-            sigs.push_back(sig);
-            REQUIRE(validationCode(*app, v1) == txSUCCESS);
-            REQUIRE(applyCode(*app, v1) == txSUCCESS);
-        }
-
         SECTION("pre-auth signer with no signatures")
         {
             // The tx is built for the sequence number after the setOptions
@@ -4247,5 +4227,37 @@ TEST_CASE_VERSIONS("V2 envelope with keyed signatures", "[tx][envelope]")
             }
         }
     });
+}
+
+// Signed-payload signers can no longer be added, so this one is written to the
+// account directly, which needs an in-memory app.
+TEST_CASE_VERSIONS("signed-payload account signer needs a V1 envelope",
+                   "[tx][envelope]")
+{
+    Config cfg = getTestConfig(0, Config::TESTDB_IN_MEMORY);
+    VirtualClock clock;
+    auto app = createTestApplication(clock, cfg);
+    auto root = app->getRoot();
+
+    for_versions_from(
+        static_cast<uint32_t>(TX_SIGNATURE_V2_PROTOCOL_VERSION), *app, [&] {
+            auto a1 = root->create(
+                "a1", app->getLedgerManager().getLastReserve() * 10);
+            auto s1 = SecretKey::pseudoRandomForTesting();
+            auto key = signedPayloadSigner(s1.getPublicKey());
+            addSignerBypassingSetOptions(*app, a1, Signer{key, 1});
+            a1.setOptions(setMasterWeight(0));
+
+            auto v1 = a1.tx({payment(*root, 100)});
+            auto sig = signedPayloadSig(s1, key);
+            auto v2 = makeV2Tx(*app, v1, {toKeyed(sig, s1.getPublicKey())});
+            REQUIRE(validationCode(*app, v2) == txBAD_AUTH);
+
+            auto& sigs = txbridge::getSignatures(v1);
+            sigs.clear();
+            sigs.push_back(sig);
+            REQUIRE(validationCode(*app, v1) == txSUCCESS);
+            REQUIRE(applyCheck(v1, *app));
+        });
 }
 #endif // CAP_0091_KEYED_SIGNATURES
